@@ -1,0 +1,28 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/sfcorey/devops-capstone
+  digest: sha256:e43219674d4d496ba9181a26884bb93c422e2e6b87593c862a41cb082d48be43
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi

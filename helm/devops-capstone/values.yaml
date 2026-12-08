@@ -23,6 +23,9 @@ serviceMonitor:
   path: /metrics
   interval: 30s
 
+grafanaDashboard:
+  enabled: true
+
 readinessProbe:
   httpGet:
     path: /health

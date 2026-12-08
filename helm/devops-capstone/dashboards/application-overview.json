@@ -1,0 +1,109 @@
+{
+  "uid": "devops-capstone-application",
+  "title": "DevOps Capstone - Application Overview",
+  "schemaVersion": 39,
+  "editable": false,
+  "time": { "from": "now-1h", "to": "now" },
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "HTTP requests per second",
+      "description": "Request rate across the application. A gap indicates insufficient samples or a failed scrape.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps", "min": 0, "custom": { "spanNulls": false } } },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Requests per second",
+          "expr": "sum(rate(http_requests_total{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}[$__rate_interval])) and on() (min(up{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}) == 1)"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Total requests by pod",
+      "description": "Estimated request totals for the selected time range, based on the counter samples Prometheus collected.",
+      "type": "bargauge",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0 } },
+      "options": { "orientation": "horizontal" },
+      "targets": [
+        {
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{pod}}",
+          "expr": "sum by (pod) (increase(http_requests_total{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}[$__range]))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "HTTP 5xx error percentage",
+      "description": "Zero means requests were observed without 5xx errors. Idle periods and failed scrapes appear as gaps.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "custom": { "spanNulls": false } } },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "5xx percentage",
+          "expr": "100 * (sum(rate(http_requests_total{namespace=\"__NAMESPACE__\",job=\"__JOB__\",status=~\"5[0-9][0-9]\"}[$__rate_interval])) or (0 * sum(rate(http_requests_total{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}[$__rate_interval])))) / (sum(rate(http_requests_total{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}[$__rate_interval])) > 0) and on() (min(up{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}) == 1)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Application scrape target availability",
+      "description": "Each line shows one discovered target. 100% means the scrape succeeded, 0% means it failed, and gaps indicate no scrape result.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "spanNulls": false, "lineInterpolation": "stepAfter" } } },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "{{pod}} ({{instance}})",
+          "expr": "up{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Average application request latency",
+      "description": "Mean request duration in milliseconds across observed requests. Windows without requests appear as gaps.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ms", "min": 0, "custom": { "spanNulls": false } } },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Average latency",
+          "expr": "1000 * sum(rate(http_request_duration_seconds_sum{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}[$__rate_interval])) / (sum(rate(http_request_duration_seconds_count{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}[$__rate_interval])) > 0) and on() (min(up{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}) == 1)"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "P95 application request latency",
+      "description": "Estimated 95th percentile request duration in milliseconds across pods. Windows without requests appear as gaps.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ms", "min": 0, "custom": { "spanNulls": false } } },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "P95 latency",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}[$__rate_interval]))) and on() (sum(rate(http_request_duration_seconds_count{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}[$__rate_interval])) > 0) and on() (min(up{namespace=\"__NAMESPACE__\",job=\"__JOB__\"}) == 1)"
+        }
+      ]
+    }
+  ]
+}

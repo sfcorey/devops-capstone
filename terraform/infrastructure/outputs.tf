@@ -47,3 +47,8 @@ output "eks_node_group_name" {
   description = "Name of the managed EKS worker node group."
   value       = aws_eks_node_group.worker.node_group_name
 }
+
+output "aws_load_balancer_controller_role_arn" {
+  description = "ARN of the IRSA role for the AWS Load Balancer Controller."
+  value       = aws_iam_role.aws_load_balancer_controller.arn
+}

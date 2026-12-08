@@ -9,6 +9,17 @@ service:
   port: 80
   targetPort: 8080
 
+ingress:
+  enabled: true
+  className: alb
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+  path: /
+  pathType: Prefix
+
 readinessProbe:
   httpGet:
     path: /health

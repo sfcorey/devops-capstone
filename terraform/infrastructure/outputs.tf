@@ -27,3 +27,23 @@ output "private_route_table_ids" {
   description = "Private route table IDs in availability zone order."
   value       = aws_route_table.private[*].id
 }
+
+output "eks_cluster_name" {
+  description = "Name of the EKS cluster."
+  value       = aws_eks_cluster.main.name
+}
+
+output "eks_cluster_endpoint" {
+  description = "Kubernetes API endpoint of the EKS cluster."
+  value       = aws_eks_cluster.main.endpoint
+}
+
+output "eks_cluster_version" {
+  description = "Kubernetes version of the EKS cluster."
+  value       = aws_eks_cluster.main.version
+}
+
+output "eks_node_group_name" {
+  description = "Name of the managed EKS worker node group."
+  value       = aws_eks_node_group.worker.node_group_name
+}

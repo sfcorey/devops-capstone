@@ -1,0 +1,2 @@
+/scripts/build.sh text eol=lf
+/scripts/destroy.sh text eol=lf

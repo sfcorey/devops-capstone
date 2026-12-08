@@ -4,3 +4,13 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# Terraform local artifacts
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+*.tfplan
+tfplan
+crash.log
+crash.*.log

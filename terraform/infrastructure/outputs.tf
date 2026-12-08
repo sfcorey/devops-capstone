@@ -17,3 +17,13 @@ output "availability_zones" {
   description = "Availability zones used by the public and private subnets."
   value       = local.availability_zones
 }
+
+output "nat_gateway_ids" {
+  description = "Public NAT gateway IDs in availability zone order."
+  value       = aws_nat_gateway.public[*].id
+}
+
+output "private_route_table_ids" {
+  description = "Private route table IDs in availability zone order."
+  value       = aws_route_table.private[*].id
+}

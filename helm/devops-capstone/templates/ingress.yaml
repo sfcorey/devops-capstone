@@ -15,11 +15,13 @@ spec:
   rules:
     - http:
         paths:
-          - path: {{ .Values.ingress.path | quote }}
-            pathType: {{ .Values.ingress.pathType }}
+          {{- range list "/" "/health" "/version" }}
+          - path: {{ . | quote }}
+            pathType: Exact
             backend:
               service:
-                name: {{ .Chart.Name }}
+                name: {{ $.Chart.Name }}
                 port:
-                  number: {{ .Values.service.port }}
+                  number: {{ $.Values.service.port }}
+          {{- end }}
 {{- end }}

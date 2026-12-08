@@ -17,8 +17,11 @@ ingress:
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/healthcheck-path: /health
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
-  path: /
-  pathType: Prefix
+
+serviceMonitor:
+  enabled: true
+  path: /metrics
+  interval: 30s
 
 readinessProbe:
   httpGet:

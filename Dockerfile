@@ -6,11 +6,12 @@ COPY requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py .
+COPY app.py gunicorn_metrics.py ./
 
 RUN useradd --create-home appuser
 USER appuser
 
 EXPOSE 8080
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "2", "--access-logfile", "-", "--error-logfile", "-", "app:app"]
+# Create a fresh, appuser-owned directory before starting the Gunicorn master.
+CMD ["sh", "-c", "PROMETHEUS_MULTIPROC_DIR=$(mktemp -d) || exit 1; export PROMETHEUS_MULTIPROC_DIR; exec \"$@\"", "--", "gunicorn", "--config", "gunicorn_metrics.py", "--bind", "0.0.0.0:8080", "--workers", "2", "--access-logfile", "-", "--error-logfile", "-", "app:app"]

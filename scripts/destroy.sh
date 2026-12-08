@@ -6,7 +6,7 @@ invocation_dir=$PWD
 source "$repo_root/scripts/capstone-common.sh"
 
 cleanup_application() {
-  local crd app_state deleting finalizers patch remaining deadline namespace
+  local crd app_state deleting finalizers patch remaining deadline namespace monitor_crd
   local application=applications.argoproj.io/devops-capstone
   local finalizer=resources-finalizer.argocd.argoproj.io
   local -a argo=("${kube[@]}" -n argocd)
@@ -45,15 +45,20 @@ cleanup_application() {
     fi
   fi
 
-  # If the Application was already absent, let the controller finalize any remaining Ingress.
+  # Clean up named resources that could remain if the Application was already absent.
   namespace="$("${kube[@]}" get namespace capstone --ignore-not-found -o name)"
   [[ -n "$namespace" ]] || return 0
-  "${workloads[@]}" delete ingress/devops-capstone --ignore-not-found --wait=false
+  local -a app_resources=(ingress/devops-capstone configmap/devops-capstone-grafana-dashboard)
+  monitor_crd="$("${kube[@]}" get crd servicemonitors.monitoring.coreos.com --ignore-not-found -o name)"
+  if [[ -n "$monitor_crd" ]]; then
+    app_resources+=(servicemonitors.monitoring.coreos.com/devops-capstone)
+  fi
+  "${workloads[@]}" delete "${app_resources[@]}" --ignore-not-found --wait=false
 
   # A deleted Application alone does not prove that its workloads have gone.
   deadline=$((SECONDS + 300))
   while (( SECONDS < deadline )); do
-    remaining="$("${workloads[@]}" get ingress/devops-capstone deployment/devops-capstone service/devops-capstone \
+    remaining="$("${workloads[@]}" get "${app_resources[@]}" deployment/devops-capstone service/devops-capstone \
       --ignore-not-found -o name)"
     remaining+="$("${workloads[@]}" get replicasets,pods \
       -l app.kubernetes.io/name=devops-capstone -o name)"
@@ -172,6 +177,7 @@ if [[ "$cluster_exists" == true ]]; then
     --namespace kube-system --ignore-not-found --wait --timeout 5m
   helm uninstall argocd --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \
     --namespace argocd --ignore-not-found --wait --timeout 5m
+  uninstall_monitoring
 fi
 
 terraform apply -input=false "$plan_file"

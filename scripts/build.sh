@@ -71,6 +71,8 @@ helm upgrade --install aws-load-balancer-controller eks/aws-load-balancer-contro
 kubectl --context "$kube_context" -n kube-system rollout status \
   deployment/aws-load-balancer-controller --timeout=5m
 
+install_monitoring
+
 helm repo add argo https://argoproj.github.io/argo-helm --force-update
 helm upgrade --install argocd argo/argo-cd --version 10.20.6 \
   --kube-context "$kube_context" --namespace argocd --create-namespace \
@@ -109,5 +111,8 @@ wait_for_application_http "$application_url" 300
 printf 'EKS %s (%s, account %s, VPC %s): %s/%s workers Ready.\n' \
   "$cluster_name" "$AWS_REGION" "$account_id" "$vpc_id" "$ready_nodes" "$desired_nodes"
 printf 'AWS Load Balancer Controller chart 3.7.1 and Argo CD chart 10.20.6 are ready.\n'
+printf 'Monitoring chart 94.6.0 is ready. Run these commands locally in separate terminals:\n'
+printf '  Prometheus: kubectl --context %s -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090\n' "$kube_context"
+printf '  Grafana:    kubectl --context %s -n monitoring port-forward svc/monitoring-grafana 3000:80\n' "$kube_context"
 printf 'Application devops-capstone: Synced and Healthy. HTTP 200 on /, /health and /version.\n'
 printf 'Application URL: %s\n' "$application_url"

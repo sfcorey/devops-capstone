@@ -29,7 +29,15 @@
       "type": "bargauge",
       "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0 } },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": { "mode": "fixed", "fixedColor": "#808080" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "#808080", "value": null }] }
+        }
+      },
       "options": { "orientation": "horizontal" },
       "targets": [
         {

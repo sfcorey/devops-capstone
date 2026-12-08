@@ -122,6 +122,40 @@ confirm_plan() {
   fi
 }
 
+install_monitoring() {
+  local -a monitor_kube=(kubectl --context "$kube_context" --namespace monitoring)
+  local prometheus_workload=statefulset/prometheus-monitoring-kube-prometheus-prometheus
+
+  helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update ||
+    fail 'Could not register the Prometheus Helm repository. GitOps registration was stopped.'
+  helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+    --version 94.6.0 --namespace monitoring --create-namespace --kube-context "$kube_context" \
+    --values "$repo_root/monitoring/values.yaml" --wait --wait-for-jobs --timeout 10m ||
+    fail 'Monitoring Helm installation or upgrade failed. GitOps registration was stopped.'
+  kubectl --context "$kube_context" wait --for=condition=Established \
+    crd/servicemonitors.monitoring.coreos.com --timeout=2m ||
+    fail 'The ServiceMonitor CRD did not become established. GitOps registration was stopped.'
+
+  # Helm waits for chart workloads, but the operator creates the Prometheus StatefulSet.
+  "${monitor_kube[@]}" wait --for=create "$prometheus_workload" --timeout=2m ||
+    fail 'The Prometheus StatefulSet did not appear. GitOps registration was stopped.'
+  "${monitor_kube[@]}" rollout status deployment/monitoring-kube-prometheus-operator \
+    deployment/monitoring-grafana deployment/monitoring-kube-state-metrics \
+    daemonset/monitoring-prometheus-node-exporter "$prometheus_workload" --timeout=5m ||
+    fail 'Monitoring workloads did not become ready. GitOps registration was stopped.'
+}
+
+uninstall_monitoring() {
+  helm uninstall monitoring --namespace monitoring --kubeconfig "$temporary_kubeconfig" \
+    --kube-context "$kube_context" --ignore-not-found --wait --timeout 5m ||
+    fail 'Monitoring Helm uninstall failed. Terraform destroy was not applied.'
+  kubectl --kubeconfig "$temporary_kubeconfig" --context "$kube_context" \
+    delete namespace monitoring --ignore-not-found --wait=true --timeout=5m ||
+    fail 'Monitoring namespace cleanup failed. Terraform destroy was not applied.'
+  # Helm retains CRDs from crds/. They are cluster-wide and can be shared by other releases.
+  printf 'Monitoring release and namespace removed. Shared monitoring CRDs were left for cluster teardown.\n'
+}
+
 wait_for_alb_hostname() {
   local deadline=$((SECONDS + $1)) hostname
   local hostname_pattern="^[a-zA-Z0-9][a-zA-Z0-9-]*[.](elb[.]${AWS_REGION}|${AWS_REGION}[.]elb)[.]amazonaws[.]com$"

@@ -45,12 +45,15 @@ cleanup_application() {
     fi
   fi
 
-  # A deleted Application alone does not prove that its workloads have gone.
+  # If the Application was already absent, let the controller finalize any remaining Ingress.
   namespace="$("${kube[@]}" get namespace capstone --ignore-not-found -o name)"
   [[ -n "$namespace" ]] || return 0
+  "${workloads[@]}" delete ingress/devops-capstone --ignore-not-found --wait=false
+
+  # A deleted Application alone does not prove that its workloads have gone.
   deadline=$((SECONDS + 300))
   while (( SECONDS < deadline )); do
-    remaining="$("${workloads[@]}" get deployment/devops-capstone service/devops-capstone \
+    remaining="$("${workloads[@]}" get ingress/devops-capstone deployment/devops-capstone service/devops-capstone \
       --ignore-not-found -o name)"
     remaining+="$("${workloads[@]}" get replicasets,pods \
       -l app.kubernetes.io/name=devops-capstone -o name)"
@@ -107,40 +110,68 @@ confirm_plan 'Type yes to clean up Kubernetes and apply the saved destruction pl
 cluster_name=devops-capstone
 kube_context="arn:aws:eks:$AWS_REGION:$account_id:cluster/$cluster_name"
 tracked_cluster=
+tracked_vpc=
 state_json="$(terraform show -json)"
 if [[ "${state_json%$'\r'}" != '{}' ]]; then
   tracked_cluster="$(terraform state list -id="$cluster_name" aws_eks_cluster.main)"
+  tracked_vpc="$(terraform state list aws_vpc.main)"
 fi
 unset state_json
 
-remove_kubeconfig=false
-if cluster_arn="$(aws_capstone eks describe-cluster --name "$cluster_name" --query cluster.arn --output text 2>&1)"; then
-  [[ "${cluster_arn%$'\r'}" == "$kube_context" ]] || fail "Unexpected EKS cluster identity: $cluster_arn"
-  if [[ -z "$tracked_cluster" ]]; then
-    printf 'EKS cluster %s is outside the current Terraform state. Skipping its Kubernetes and kubeconfig cleanup.\n' "$cluster_name" >&2
-  else
-    remove_kubeconfig=true
-    # Use an isolated kubeconfig so teardown cannot switch the user's active context.
-    kube=(kubectl --kubeconfig "$temporary_kubeconfig" --context "$kube_context" --request-timeout=15s)
-    if aws_capstone eks update-kubeconfig --name "$cluster_name" --alias "$kube_context" \
-      --kubeconfig "$temporary_kubeconfig" &&
-      "${kube[@]}" get namespace argocd --ignore-not-found -o name >/dev/null; then
-      printf 'Removing the Argo CD Application and its managed workloads.\n'
-      cleanup_application
-      helm uninstall argocd --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \
-        --namespace argocd --ignore-not-found --wait --timeout 5m
-    else
-      printf 'Warning: EKS cluster %s is inaccessible. Skipping Kubernetes cleanup and continuing with the approved Terraform plan.\n' "$cluster_name" >&2
-    fi
-  fi
-elif [[ "$cluster_arn" == *'(ResourceNotFoundException)'* ]]; then
-  remove_kubeconfig=true
+cluster_exists=false
+if cluster_details="$(aws_cleanup_check eks describe-cluster --name "$cluster_name" \
+  --query 'cluster.[arn,resourcesVpcConfig.vpcId]' --output text 2>&1)"; then
+  IFS=$'\t' read -r cluster_arn cluster_vpc <<< "${cluster_details%$'\r'}"
+  [[ "$cluster_arn" == "$kube_context" && -n "$tracked_cluster" ]] ||
+    fail "Could not confirm ownership of EKS cluster $cluster_name in the Terraform state. Terraform destroy was not applied."
+  cluster_exists=true
+elif [[ "$cluster_details" == *'(ResourceNotFoundException)'* ]]; then
   printf 'EKS cluster %s is already absent.\n' "$cluster_name"
 else
-  printf 'Warning: Could not check EKS cluster %s. Kubernetes cleanup was skipped.\n%s\n' "$cluster_name" "$cluster_arn" >&2
-  if [[ -n "$tracked_cluster" ]]; then
-    remove_kubeconfig=true
-  fi
+  printf '%s\n' "$cluster_details" >&2
+  fail "Could not verify the EKS cluster $cluster_name. Terraform destroy was not applied."
+fi
+
+if [[ -n "$tracked_vpc" ]]; then
+  vpc_id="$(terraform output -raw vpc_id)" ||
+    fail 'Could not read the tracked VPC ID from Terraform outputs. Terraform destroy was not applied.'
+else
+  # A rerun can have no VPC state left. Check for a matching VPC before assuming it is gone.
+  vpc_id="$(aws_cleanup_check ec2 describe-vpcs \
+    --filters "Name=tag:Name,Values=$cluster_name-vpc" "Name=tag:Project,Values=$cluster_name" \
+    --query 'Vpcs[].VpcId' --output text)" ||
+    fail 'Could not locate the capstone VPC through AWS APIs. Terraform destroy was not applied.'
+fi
+vpc_id=${vpc_id%$'\r'}
+if [[ "$cluster_exists" == true || -n "$tracked_vpc" || ( -n "$vpc_id" && "$vpc_id" != None ) ]]; then
+  [[ "$vpc_id" =~ ^vpc-[0-9a-f]+$ ]] ||
+    fail 'Could not identify a unique capstone VPC. Terraform destroy was not applied.'
+fi
+
+if [[ "$cluster_exists" == true ]]; then
+  [[ "$vpc_id" == "$cluster_vpc" ]] ||
+    fail 'The EKS cluster VPC does not match the capstone VPC. Terraform destroy was not applied.'
+  # Use an isolated kubeconfig so teardown cannot switch the user's active context.
+  kube=(kubectl --kubeconfig "$temporary_kubeconfig" --context "$kube_context" --request-timeout=15s)
+  aws_capstone eks update-kubeconfig --name "$cluster_name" --alias "$kube_context" \
+    --kubeconfig "$temporary_kubeconfig" &&
+    "${kube[@]}" get namespace argocd --ignore-not-found -o name >/dev/null ||
+    fail "Kubernetes access to $cluster_name is unavailable. Terraform destroy was not applied."
+  printf 'Removing the Argo CD Application, its Ingress and its managed workloads.\n'
+  cleanup_application
+fi
+
+if [[ -n "$vpc_id" && "$vpc_id" != None ]]; then
+  wait_for_alb_cleanup "$cluster_name" "$vpc_id" 600
+else
+  printf 'The capstone VPC is already absent.\n'
+fi
+
+if [[ "$cluster_exists" == true ]]; then
+  helm uninstall aws-load-balancer-controller --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \
+    --namespace kube-system --ignore-not-found --wait --timeout 5m
+  helm uninstall argocd --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \
+    --namespace argocd --ignore-not-found --wait --timeout 5m
 fi
 
 terraform apply -input=false "$plan_file"
@@ -167,8 +198,6 @@ if [[ "${state_json%$'\r'}" != '{}' ]]; then
 fi
 
 printf 'No managed resources remain in the infrastructure state.\n'
-if [[ "$remove_kubeconfig" == true ]]; then
-  # Resolve any relative KUBECONFIG paths from the directory used at startup.
-  cd -- "$invocation_dir"
-  remove_capstone_kubeconfig
-fi
+# Resolve any relative KUBECONFIG paths from the directory used at startup.
+cd -- "$invocation_dir"
+remove_capstone_kubeconfig

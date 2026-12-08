@@ -5,7 +5,7 @@ repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 invocation_dir=$PWD
 source "$repo_root/scripts/capstone-common.sh"
 
-require_commands terraform kubectl helm sed mktemp rm rmdir sleep
+require_commands terraform kubectl helm curl sed mktemp rm rmdir sleep
 configure_terraform
 prepare_plan_directory
 
@@ -21,6 +21,13 @@ cluster_name=${cluster_name%$'\r'}
 node_group="$(terraform output -raw eks_node_group_name)"
 node_group=${node_group%$'\r'}
 [[ -n "$cluster_name" && -n "$node_group" ]] || fail 'Missing EKS cluster or node group output.'
+controller_role_arn="$(terraform output -raw aws_load_balancer_controller_role_arn)"
+controller_role_arn=${controller_role_arn%$'\r'}
+vpc_id="$(terraform output -raw vpc_id)"
+vpc_id=${vpc_id%$'\r'}
+role_pattern="^arn:aws:iam::$account_id:role/[A-Za-z0-9_+=,.@/-]+$"
+[[ "$controller_role_arn" =~ $role_pattern ]] || fail 'Invalid controller IAM role ARN in Terraform outputs.'
+[[ "$vpc_id" =~ ^vpc-[0-9a-f]+$ ]] || fail 'Invalid VPC ID in Terraform outputs.'
 cd -- "$invocation_dir"
 kube_context="arn:aws:eks:$AWS_REGION:$account_id:cluster/$cluster_name"
 aws_capstone eks update-kubeconfig --name "$cluster_name" --alias "$kube_context"
@@ -53,6 +60,17 @@ while (( SECONDS < deadline )); do
 done
 (( ready_nodes >= desired_nodes )) || fail "Timed out waiting for Ready worker nodes ($ready_nodes/$desired_nodes)."
 
+helm repo add eks https://aws.github.io/eks-charts --force-update
+helm upgrade --install aws-load-balancer-controller eks/aws-load-balancer-controller \
+  --version 3.7.1 --kube-context "$kube_context" --namespace kube-system \
+  --set-string "clusterName=$cluster_name,region=$AWS_REGION,vpcId=$vpc_id" \
+  --set serviceAccount.create=true \
+  --set-string serviceAccount.name=aws-load-balancer-controller \
+  --set-string "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=$controller_role_arn" \
+  --wait --timeout 10m
+kubectl --context "$kube_context" -n kube-system rollout status \
+  deployment/aws-load-balancer-controller --timeout=5m
+
 helm repo add argo https://argoproj.github.io/argo-helm --force-update
 helm upgrade --install argocd argo/argo-cd --version 10.20.6 \
   --kube-context "$kube_context" --namespace argocd --create-namespace \
@@ -72,13 +90,24 @@ while (( SECONDS < deadline )); do
   if app_status="$("${kube[@]}" -n argocd get "$application" \
     -o 'jsonpath={.metadata.annotations.argocd\.argoproj\.io/refresh}{"|"}{.status.sync.status}{"|"}{.status.health.status}')" &&
     [[ "${app_status%$'\r'}" == '|Synced|Healthy' ]]; then
-    printf 'EKS %s (%s, account %s): %s/%s workers Ready.\n' \
-      "$cluster_name" "$AWS_REGION" "$account_id" "$ready_nodes" "$desired_nodes"
-    printf 'Argo CD 10.20.6 chart installed in argocd. Application devops-capstone in capstone: Synced and Healthy.\n'
-    exit 0
+    break
   fi
   sleep 5
 done
 
-"${kube[@]}" -n argocd get "$application" -o wide
-fail "Timed out waiting for Argo CD sync and health (last status: $app_status)."
+if [[ "${app_status%$'\r'}" != '|Synced|Healthy' ]]; then
+  "${kube[@]}" -n argocd get "$application" -o wide
+  fail "Timed out waiting for Argo CD sync and health (last status: $app_status)."
+fi
+
+printf 'Waiting for the capstone Ingress to receive an ALB hostname.\n'
+alb_hostname="$(wait_for_alb_hostname 600)"
+application_url="http://$alb_hostname"
+printf 'Checking HTTP responses at %s.\n' "$application_url"
+wait_for_application_http "$application_url" 300
+
+printf 'EKS %s (%s, account %s, VPC %s): %s/%s workers Ready.\n' \
+  "$cluster_name" "$AWS_REGION" "$account_id" "$vpc_id" "$ready_nodes" "$desired_nodes"
+printf 'AWS Load Balancer Controller chart 3.7.1 and Argo CD chart 10.20.6 are ready.\n'
+printf 'Application devops-capstone: Synced and Healthy. HTTP 200 on /, /health and /version.\n'
+printf 'Application URL: %s\n' "$application_url"

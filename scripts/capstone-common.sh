@@ -121,3 +121,108 @@ confirm_plan() {
     exit 1
   fi
 }
+
+wait_for_alb_hostname() {
+  local deadline=$((SECONDS + $1)) hostname
+  local hostname_pattern="^[a-zA-Z0-9][a-zA-Z0-9-]*[.](elb[.]${AWS_REGION}|${AWS_REGION}[.]elb)[.]amazonaws[.]com$"
+  while (( SECONDS < deadline )); do
+    if hostname="$("${kube[@]}" -n capstone get ingress/devops-capstone --ignore-not-found \
+      -o 'jsonpath={.status.loadBalancer.ingress[0].hostname}')"; then
+      hostname=${hostname%$'\r'}
+      if [[ "$hostname" =~ $hostname_pattern ]]; then
+        printf '%s\n' "$hostname"
+        return 0
+      fi
+    fi
+    sleep 5
+  done
+  fail 'Timed out waiting for an ALB hostname on ingress capstone/devops-capstone.'
+}
+
+wait_for_application_http() {
+  local url=$1 deadline=$((SECONDS + $2)) path status pending
+  while (( SECONDS < deadline )); do
+    pending=
+    for path in / /health /version; do
+      # Capture only the status code and discard the body using Bash redirection.
+      if ! status="$(curl --disable --silent --connect-timeout 3 --max-time 8 \
+        --write-out '%{stderr}%{http_code}' "$url$path" 2>&1 >/dev/null)" ||
+        [[ "$status" != 200 ]]; then
+        pending+=" $path (${status:-no response})"
+      fi
+    done
+    [[ -n "$pending" ]] || return 0
+    sleep 5
+  done
+  fail "Timed out waiting for HTTP 200 at $url. Outstanding checks:${pending:- none completed}"
+}
+
+aws_cleanup_check() {
+  # These queries contain AWS tag paths, never local filesystem arguments.
+  MSYS2_ARG_CONV_EXCL='*' AWS_MAX_ATTEMPTS=1 aws_capstone \
+    --cli-connect-timeout 5 --cli-read-timeout 10 "$@"
+}
+
+list_ingress_aws_resources() {
+  local cluster=$1 vpc=$2 deadline=$3 stack=capstone/devops-capstone
+  local albs groups arns arn tags security_groups security_group
+  local cluster_tag="Key=='elbv2.k8s.aws/cluster' && Value=='$cluster'"
+  local stack_tag="Key=='ingress.k8s.aws/stack' && Value=='$stack'"
+  local backend_tag="Key=='elbv2.k8s.aws/resource' && Value=='backend-sg'"
+
+  albs="$(aws_cleanup_check elbv2 describe-load-balancers \
+    --query "LoadBalancers[?VpcId=='$vpc' && Type=='application'].LoadBalancerArn" --output text)" || return 1
+  groups="$(aws_cleanup_check elbv2 describe-target-groups \
+    --query "TargetGroups[?VpcId=='$vpc'].TargetGroupArn" --output text)" || return 1
+  arns="$albs"$'\n'"$groups"
+  while IFS= read -r arn; do
+    arn=${arn%$'\r'}
+    [[ -n "$arn" && "$arn" != None ]] || continue
+    (( SECONDS < deadline )) || return 1
+    if ! tags="$(aws_cleanup_check elbv2 describe-tags --resource-arns "$arn" \
+      --query "TagDescriptions[?Tags[?$cluster_tag] && Tags[?$stack_tag]].ResourceArn" --output text 2>&1)"; then
+      # A resource can disappear between the inventory and tag lookups.
+      case "$tags" in
+        *'(LoadBalancerNotFound)'*|*'(TargetGroupNotFound)'*) continue ;;
+        *) printf '%s\n' "$tags" >&2; return 1 ;;
+      esac
+    fi
+    tags=${tags%$'\r'}
+    if [[ -n "$tags" && "$tags" != None ]]; then
+      printf '%s\n' "$arn"
+    fi
+  done <<< "${arns//$'\t'/$'\n'}"
+
+  # The controller's shared backend group has a cluster tag but no Ingress stack tag.
+  security_groups="$(aws_cleanup_check ec2 describe-security-groups \
+    --filters "Name=vpc-id,Values=$vpc" "Name=tag:elbv2.k8s.aws/cluster,Values=$cluster" \
+    --query "SecurityGroups[?Tags[?$stack_tag] || Tags[?$backend_tag]].GroupId" --output text)" || return 1
+  while IFS= read -r security_group; do
+    security_group=${security_group%$'\r'}
+    if [[ -n "$security_group" && "$security_group" != None ]]; then
+      printf '%s\n' "$security_group"
+    fi
+  done <<< "${security_groups//$'\t'/$'\n'}"
+}
+
+wait_for_alb_cleanup() {
+  local cluster=$1 vpc=$2 deadline=$((SECONDS + $3)) remaining= empty_checks=0
+  [[ "$cluster" =~ ^[a-zA-Z0-9_-]+$ && "$vpc" =~ ^vpc-[0-9a-f]+$ ]] ||
+    fail 'Invalid cluster or VPC for ALB cleanup verification. Terraform destroy was not applied.'
+  printf 'Verifying ALB, target group and security group cleanup in %s.\n' "$vpc"
+  while (( SECONDS < deadline )); do
+    remaining="$(list_ingress_aws_resources "$cluster" "$vpc" "$deadline")" ||
+      fail 'Could not verify ALB cleanup through AWS APIs. Terraform destroy was not applied.'
+    if [[ -z "$remaining" ]]; then
+      # Require consecutive empty inventories to allow for deletion propagation.
+      empty_checks=$((empty_checks + 1))
+      if (( empty_checks == 2 && SECONDS < deadline )); then
+        return 0
+      fi
+    else
+      empty_checks=0
+    fi
+    sleep 5
+  done
+  fail "Timed out verifying ALB cleanup in $vpc. Remaining resources: ${remaining:-unknown}. Terraform destroy was not applied."
+}

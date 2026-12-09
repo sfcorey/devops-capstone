@@ -16,7 +16,7 @@ if [[ ${1:-} == mock ]]; then
     case "$*" in
       init*|validate*|plan*|apply*|output) ;;
       'show -json')
-        if [[ "$scenario" == partial || "$scenario" == foreign || "$scenario" == ingress-failure || "$scenario" == cascade ]]; then
+        if [[ "$scenario" == partial || "$scenario" == foreign || "$scenario" == ingress-failure || "$scenario" == cascade || "$scenario" == untracked-cluster ]]; then
           if ! grep -q '^terraform apply ' "$MOCK_LOG"; then
             printf '{"values":{}}\n'
             return
@@ -24,8 +24,12 @@ if [[ ${1:-} == mock ]]; then
         fi
         printf '{}\n'
         ;;
-      'state list -id='*) printf 'aws_eks_cluster.capstone\n' ;;
-      'state list aws_vpc.capstone '*) printf 'aws_vpc.capstone\n' ;;
+      'state list '*aws_eks_cluster.main*|'state list '*aws_vpc.main*)
+        printf 'Error: Unknown resource\nThe current state contains no resource %s.\n' "${@: -1}" >&2
+        return 1 ;;
+      'state list -id=devops-capstone-demo-eks-cluster')
+        if [[ "$scenario" != untracked-cluster ]]; then printf 'aws_eks_cluster.capstone\r\n'; fi ;;
+      'state list') printf 'aws_eks_cluster.capstone\r\naws_vpc.capstone\r\n' ;;
       'output -raw vpc_id') printf 'vpc-abcd\n' ;;
       'output -raw eks_cluster_name') printf 'devops-capstone-demo-eks-cluster\n' ;;
       'output -raw eks_node_group_name') printf 'devops-capstone-demo-eks-general-nodes\n' ;;
@@ -45,7 +49,7 @@ if [[ ${1:-} == mock ]]; then
         if [[ "$scenario" == stale ]]; then printf '|devops-capstone\r\n'
         elif [[ "$scenario" == paginated && "$*" != *'--next-token'* ]]; then printf 'page+/=|\r\n'
         elif [[ "$scenario" == repeated-page ]]; then printf 'repeat|\r\n'
-        elif [[ "$phase" == before && "$scenario" =~ ^(partial|foreign|ingress-failure|cascade)$ ]]; then
+        elif [[ "$phase" == before && "$scenario" =~ ^(partial|foreign|ingress-failure|cascade|untracked-cluster)$ ]]; then
           printf '|devops-capstone-demo-eks-cluster\r\n'
         else printf '|\r\n'; fi ;;
       *'eks describe-cluster'*'join('*)
@@ -55,7 +59,7 @@ if [[ ${1:-} == mock ]]; then
           printf 'arn:aws:eks:us-east-1:023266517049:cluster/devops-capstone-demo-eks-cluster@true@false\r\n'
         fi ;;
       *'eks describe-cluster'*)
-        if [[ "$scenario" =~ ^(partial|foreign|ingress-failure|cascade)$ ]]; then
+        if [[ "$scenario" =~ ^(partial|foreign|ingress-failure|cascade|untracked-cluster)$ ]]; then
           printf 'arn:aws:eks:us-east-1:023266517049:cluster/devops-capstone-demo-eks-cluster\tvpc-abcd\r\n'
         else
           printf '(ResourceNotFoundException)\n' >&2
@@ -64,7 +68,7 @@ if [[ ${1:-} == mock ]]; then
       *'ec2 describe-vpcs'*)
         if [[ "$scenario" == ambiguous ]]; then printf '|vpc-abcd@true,vpc-aaaa@true\r\n'
         elif [[ "$scenario" == invalid ]]; then printf 'None\r\n'
-        elif [[ "$scenario" == build || ( "$phase" == before && "$scenario" =~ ^(partial|foreign|ingress-failure|cascade)$ ) ]]; then
+        elif [[ "$scenario" == build || ( "$phase" == before && "$scenario" =~ ^(partial|foreign|ingress-failure|cascade|untracked-cluster)$ ) ]]; then
           printf '|vpc-abcd@true\r\n'
         else printf '|\r\n'; fi ;;
       *'describe-nodegroup'*) printf '2\r\n' ;;
@@ -145,7 +149,7 @@ export MOCK_LOG
 MOCK_LOG="$(mktemp)"
 trap 'rm -f -- "$MOCK_LOG"' EXIT
 
-for scenario in build partial cascade empty foreign stale ambiguous ingress-failure aws-failure paginated repeated-page invalid incomplete-elb owned-elb cancelled; do
+for scenario in build partial cascade empty foreign untracked-cluster stale ambiguous ingress-failure aws-failure paginated repeated-page invalid incomplete-elb owned-elb cancelled; do
   : > "$MOCK_LOG"
   status=0
   confirmation=yes
@@ -159,7 +163,10 @@ for scenario in build partial cascade empty foreign stale ambiguous ingress-fail
         grep -q 'get ingress/web' "$MOCK_LOG" ;;
     partial)
       [[ "$status" == 0 && "$output" == *'confirmed two empty inventories'* ]] &&
-        grep -q 'delete deployment --field-selector metadata.name=web' "$MOCK_LOG" ;;
+        grep -q 'delete deployment --field-selector metadata.name=web' "$MOCK_LOG" &&
+        grep -qx 'terraform state list -id=devops-capstone-demo-eks-cluster' "$MOCK_LOG" &&
+        grep -qx 'terraform state list' "$MOCK_LOG" &&
+        grep -qx 'terraform output -raw vpc_id' "$MOCK_LOG" ;;
     cascade)
       [[ "$status" == 0 && "$output" == *'confirmed two empty inventories'* ]] &&
         grep -q 'resources-finalizer.argocd.argoproj.io' "$MOCK_LOG" &&
@@ -167,6 +174,9 @@ for scenario in build partial cascade empty foreign stale ambiguous ingress-fail
     empty)
       [[ "$status" == 0 && "$output" == *'confirmed two empty inventories'* ]] &&
         ! grep -q '^kubectl .* delete ' "$MOCK_LOG" ;;
+    untracked-cluster)
+      [[ "$status" != 0 && "$output" == *'Could not confirm ownership of EKS cluster'* ]] &&
+        ! grep -Eq '^(terraform apply |kubectl |helm uninstall )' "$MOCK_LOG" ;;
     foreign|stale|ambiguous|repeated-page|invalid|cancelled)
       [[ "$status" != 0 ]] &&
         ! grep -Eq '^(terraform apply |kubectl .* delete )' "$MOCK_LOG" ;;

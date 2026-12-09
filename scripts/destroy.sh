@@ -136,16 +136,21 @@ aws_inventory cluster-guard
 vpc_id="$(aws_inventory vpc)" || fail 'Could not verify VPC ownership. Terraform destroy was not applied.'
 vpc_id=${vpc_id%$'\r'}
 
-# Compare the discovered identities with state when it is present.
+# Filter state-list output locally. An address passed to Terraform must exist,
+# which is not guaranteed after a rename or a partial teardown.
 state_json="$(terraform show -json)"
-tracked_cluster=
-tracked_vpc=
+cluster_addresses=
+state_addresses=
 if [[ "${state_json%$'\r'}" != '{}' ]]; then
-  tracked_cluster="$(terraform state list -id="$cluster_name" aws_eks_cluster.capstone aws_eks_cluster.main)"
-  tracked_vpc="$(terraform state list aws_vpc.capstone aws_vpc.main)"
+  cluster_addresses="$(terraform state list -id="$cluster_name")" ||
+    fail 'Could not verify EKS cluster identity in Terraform state. Terraform destroy was not applied.'
+  state_addresses="$(terraform state list)" ||
+    fail 'Could not read Terraform resource addresses. Terraform destroy was not applied.'
+  cluster_addresses=${cluster_addresses//$'\r'/}
+  state_addresses=${state_addresses//$'\r'/}
 fi
 unset state_json
-if [[ -n "$tracked_vpc" ]]; then
+if [[ $'\n'"$state_addresses"$'\n' == *$'\n'aws_vpc.capstone$'\n'* ]]; then
   state_vpc="$(terraform output -raw vpc_id)" ||
     fail 'Could not read the tracked VPC ID from Terraform outputs. Terraform destroy was not applied.'
   [[ -n "$vpc_id" && "$vpc_id" == "${state_vpc%$'\r'}" ]] ||
@@ -156,7 +161,8 @@ cluster_exists=false
 if cluster_details="$(aws_cleanup_check eks describe-cluster --name "$cluster_name" \
   --query 'cluster.[arn,resourcesVpcConfig.vpcId]' --output text 2>&1)"; then
   IFS=$'\t' read -r cluster_arn cluster_vpc <<< "${cluster_details%$'\r'}"
-  [[ "$cluster_arn" == "$kube_context" && -n "$tracked_cluster" ]] ||
+  [[ "$cluster_arn" == "$kube_context" &&
+    $'\n'"$cluster_addresses"$'\n' == *$'\n'aws_eks_cluster.capstone$'\n'* ]] ||
     fail "Could not confirm ownership of EKS cluster $cluster_name in the Terraform state. Terraform destroy was not applied."
   cluster_exists=true
 elif [[ "$cluster_details" == *'(ResourceNotFoundException)'* ]]; then

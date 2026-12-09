@@ -7,7 +7,7 @@ replicaCount: 2
 
 image:
   repository: ghcr.io/sfcorey/devops-capstone
-  digest: sha256:35ffdff485cbd1f06d5e7c4456d685f14fe425cfee7a1b5b158634be930a27a6
+  digest: sha256:9a8168ddb14bbfcab4cedc6ef1032d08a8233100057273a19615a16d50c7f9b3
 
 service:
   type: ClusterIP

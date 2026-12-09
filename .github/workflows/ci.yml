@@ -69,7 +69,7 @@ jobs:
         timeout-minutes: 3
         run: |
           python -m unittest discover -v
-          python -m unittest discover -s tests -p test_vulnerability_policy.py -v
+          python -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Run Bandit
         timeout-minutes: 5
@@ -237,10 +237,14 @@ jobs:
           if existing="$(docker manifest inspect "$tag" 2>&1)"; then
             echo "::error::Registry tag $tag already exists. Refusing to overwrite it."
             exit 1
-          elif [[ "$existing" != "no such manifest: $tag" ]]; then
-            printf '%s\n' "$existing" >&2
-            exit 1
           fi
+          case "$existing" in
+            'manifest unknown'|"no such manifest: $tag") ;;
+            *)
+              printf 'Could not verify that %s is absent: %s\n' "$tag" "$existing" >&2
+              exit 1
+              ;;
+          esac
 
           docker image tag "$IMAGE_ID" "$tag"
           docker push "$tag" | tee "$RUNNER_TEMP/push.log"

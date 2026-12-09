@@ -1,9 +1,5 @@
-locals {
-  eks_name = local.project
-}
-
 resource "aws_iam_role" "eks_cluster" {
-  name = "${local.eks_name}-eks-cluster"
+  name = "${local.name_prefix}-eks-control-plane-role-${data.aws_region.current.region}"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -14,7 +10,9 @@ resource "aws_iam_role" "eks_cluster" {
   })
 
   tags = {
-    Name = "${local.eks_name}-eks-cluster"
+    Name      = "${local.name_prefix}-eks-control-plane-role-${data.aws_region.current.region}"
+    Component = "eks"
+    Purpose   = "control-plane-role"
   }
 }
 
@@ -23,8 +21,8 @@ resource "aws_iam_role_policy_attachment" "eks_cluster" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
 }
 
-resource "aws_eks_cluster" "main" {
-  name                          = local.eks_name
+resource "aws_eks_cluster" "capstone" {
+  name                          = local.eks_cluster_name
   version                       = "1.36"
   role_arn                      = aws_iam_role.eks_cluster.arn
   bootstrap_self_managed_addons = false
@@ -46,19 +44,23 @@ resource "aws_eks_cluster" "main" {
   }
 
   tags = {
-    Name = local.eks_name
+    Name      = local.eks_cluster_name
+    Component = "eks"
+    Purpose   = "cluster"
   }
 
   depends_on = [aws_iam_role_policy_attachment.eks_cluster]
 }
 
 resource "aws_eks_access_entry" "administrator" {
-  cluster_name  = aws_eks_cluster.main.name
+  cluster_name  = aws_eks_cluster.capstone.name
   principal_arn = var.eks_admin_role_arn
   type          = "STANDARD"
 
   tags = {
-    Name = "${local.eks_name}-eks-administrator"
+    Name      = "${local.name_prefix}-eks-admin-access"
+    Component = "eks"
+    Purpose   = "admin-access"
   }
 }
 
@@ -73,7 +75,7 @@ resource "aws_eks_access_policy_association" "administrator" {
 }
 
 resource "aws_iam_role" "eks_worker" {
-  name = "${local.eks_name}-eks-worker"
+  name = "${local.name_prefix}-eks-node-role-${data.aws_region.current.region}"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -84,7 +86,9 @@ resource "aws_iam_role" "eks_worker" {
   })
 
   tags = {
-    Name = "${local.eks_name}-eks-worker"
+    Name      = "${local.name_prefix}-eks-node-role-${data.aws_region.current.region}"
+    Component = "eks"
+    Purpose   = "node-role"
   }
 }
 
@@ -99,16 +103,18 @@ resource "aws_iam_role_policy_attachment" "eks_worker" {
 }
 
 resource "aws_iam_openid_connect_provider" "eks" {
-  url            = aws_eks_cluster.main.identity[0].oidc[0].issuer
+  url            = aws_eks_cluster.capstone.identity[0].oidc[0].issuer
   client_id_list = ["sts.amazonaws.com"]
 
   tags = {
-    Name = "${local.eks_name}-eks-oidc"
+    Name      = "${local.name_prefix}-eks-oidc-provider"
+    Component = "eks"
+    Purpose   = "oidc-provider"
   }
 }
 
 resource "aws_iam_role" "eks_vpc_cni" {
-  name = "${local.eks_name}-eks-vpc-cni"
+  name = "${local.name_prefix}-eks-vpc-cni-role-${data.aws_region.current.region}"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -125,7 +131,9 @@ resource "aws_iam_role" "eks_vpc_cni" {
   })
 
   tags = {
-    Name = "${local.eks_name}-eks-vpc-cni"
+    Name      = "${local.name_prefix}-eks-vpc-cni-role-${data.aws_region.current.region}"
+    Component = "eks"
+    Purpose   = "vpc-cni-role"
   }
 }
 
@@ -135,19 +143,21 @@ resource "aws_iam_role_policy_attachment" "eks_vpc_cni" {
 }
 
 resource "aws_eks_addon" "vpc_cni" {
-  cluster_name             = aws_eks_cluster.main.name
+  cluster_name             = aws_eks_cluster.capstone.name
   addon_name               = "vpc-cni"
   service_account_role_arn = aws_iam_role.eks_vpc_cni.arn
 
   tags = {
-    Name = "${local.eks_name}-vpc-cni"
+    Name      = "${local.name_prefix}-eks-addon-vpc-cni"
+    Component = "eks"
+    Purpose   = "addon-vpc-cni"
   }
 
   depends_on = [aws_iam_role_policy_attachment.eks_vpc_cni]
 }
 
-resource "aws_launch_template" "eks_worker" {
-  name = "${local.eks_name}-eks-worker"
+resource "aws_launch_template" "general_nodes" {
+  name = "${local.name_prefix}-eks-general-launch-template"
 
   metadata_options {
     http_endpoint               = "enabled"
@@ -167,30 +177,34 @@ resource "aws_launch_template" "eks_worker" {
   }
 
   tags = {
-    Name = "${local.eks_name}-eks-worker"
+    Name      = "${local.name_prefix}-eks-general-launch-template"
+    Component = "eks"
+    Purpose   = "launch-template"
   }
 
   tag_specifications {
     resource_type = "instance"
-    tags = {
-      Name    = "${local.eks_name}-eks-worker"
-      Project = local.project
-    }
+    tags = merge(local.common_tags, {
+      Name      = "${local.name_prefix}-eks-general-node"
+      Component = "eks"
+      Purpose   = "general-node"
+    })
   }
 
   tag_specifications {
     resource_type = "volume"
-    tags = {
-      Name    = "${local.eks_name}-eks-worker-root"
-      Project = local.project
-    }
+    tags = merge(local.common_tags, {
+      Name      = "${local.name_prefix}-eks-general-root-volume"
+      Component = "eks"
+      Purpose   = "general-root-volume"
+    })
   }
 }
 
-resource "aws_eks_node_group" "worker" {
-  cluster_name    = aws_eks_cluster.main.name
-  version         = aws_eks_cluster.main.version
-  node_group_name = "${local.eks_name}-workers"
+resource "aws_eks_node_group" "general" {
+  cluster_name    = aws_eks_cluster.capstone.name
+  version         = aws_eks_cluster.capstone.version
+  node_group_name = "${local.name_prefix}-eks-general-nodes"
   node_role_arn   = aws_iam_role.eks_worker.arn
   subnet_ids      = aws_subnet.private[*].id
   instance_types  = ["t3.medium"]
@@ -204,12 +218,14 @@ resource "aws_eks_node_group" "worker" {
   }
 
   launch_template {
-    id      = aws_launch_template.eks_worker.id
-    version = aws_launch_template.eks_worker.latest_version
+    id      = aws_launch_template.general_nodes.id
+    version = aws_launch_template.general_nodes.latest_version
   }
 
   tags = {
-    Name = "${local.eks_name}-workers"
+    Name      = "${local.name_prefix}-eks-general-nodes"
+    Component = "eks"
+    Purpose   = "node-group"
   }
 
   depends_on = [
@@ -220,15 +236,17 @@ resource "aws_eks_node_group" "worker" {
   ]
 }
 
-resource "aws_eks_addon" "worker" {
+resource "aws_eks_addon" "core" {
   for_each = toset(["coredns", "kube-proxy"])
 
-  cluster_name = aws_eks_cluster.main.name
+  cluster_name = aws_eks_cluster.capstone.name
   addon_name   = each.key
 
   tags = {
-    Name = "${local.eks_name}-${each.key}"
+    Name      = "${local.name_prefix}-eks-addon-${each.key}"
+    Component = "eks"
+    Purpose   = "addon-${each.key}"
   }
 
-  depends_on = [aws_eks_node_group.worker]
+  depends_on = [aws_eks_node_group.general]
 }

@@ -1,21 +1,30 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: devops-capstone
-  namespace: capstone
+  name: web-example
+  namespace: devops-capstone-example
   labels:
-    app.kubernetes.io/name: devops-capstone
+    app.kubernetes.io/name: web-example
+    app.kubernetes.io/instance: devops-capstone-example-web
+    app.kubernetes.io/part-of: devops-capstone
+    app.kubernetes.io/component: web
+    devops-capstone.io/environment: example
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app.kubernetes.io/name: devops-capstone
+      app.kubernetes.io/name: web-example
+      app.kubernetes.io/instance: devops-capstone-example-web
   strategy:
     type: RollingUpdate
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: devops-capstone
+        app.kubernetes.io/name: web-example
+        app.kubernetes.io/instance: devops-capstone-example-web
+        app.kubernetes.io/part-of: devops-capstone
+        app.kubernetes.io/component: web
+        devops-capstone.io/environment: example
     spec:
       securityContext:
         runAsNonRoot: true
@@ -23,7 +32,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: devops-capstone
+        - name: web-example
           image: ghcr.io/sfcorey/devops-capstone@sha256:e43219674d4d496ba9181a26884bb93c422e2e6b87593c862a41cb082d48be43
           ports:
             - name: http

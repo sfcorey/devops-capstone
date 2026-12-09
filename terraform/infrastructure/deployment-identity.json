@@ -1,0 +1,11 @@
+{
+  "project": "devops-capstone",
+  "environment": "demo",
+  "workload": "web",
+  "legacy_environmentless_names": true,
+  "aws_cluster_suffix": "eks-cluster",
+  "aws_vpc_suffix": "network-vpc",
+  "controller_namespace": "kube-system",
+  "controller_service_account": "aws-load-balancer-controller",
+  "argo_namespace": "argocd"
+}

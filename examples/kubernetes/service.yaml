@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-example
+  namespace: devops-capstone-example
+  labels:
+    app.kubernetes.io/name: web-example
+    app.kubernetes.io/instance: devops-capstone-example-web
+    app.kubernetes.io/part-of: devops-capstone
+    app.kubernetes.io/component: web
+    devops-capstone.io/environment: example
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: web-example
+    app.kubernetes.io/instance: devops-capstone-example-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

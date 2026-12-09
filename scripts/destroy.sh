@@ -3,14 +3,13 @@ set -euo pipefail
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 invocation_dir=$PWD
-source "$repo_root/scripts/capstone-common.sh"
+source "$repo_root/scripts/lib/lifecycle.sh"
 
 cleanup_application() {
-  local crd app_state deleting finalizers patch remaining deadline namespace monitor_crd
-  local application=applications.argoproj.io/devops-capstone
+  local crd app_state deleting finalizers patch remaining deadline namespace monitor_crd ownership resource kind name label_present
   local finalizer=resources-finalizer.argocd.argoproj.io
-  local -a argo=("${kube[@]}" -n argocd)
-  local -a workloads=("${kube[@]}" -n capstone)
+  local -a argo=("${kube[@]}" -n "$argo_namespace")
+  local -a workloads=("${kube[@]}" -n "$app_namespace")
 
   crd="$("${kube[@]}" get crd applications.argoproj.io --ignore-not-found -o name)"
   if [[ -n "$crd" ]]; then
@@ -18,6 +17,9 @@ cleanup_application() {
       -o 'jsonpath={.metadata.deletionTimestamp}{"|"}{.metadata.finalizers[*]}')"
     app_state=${app_state%$'\r'}
     if [[ -n "$app_state" ]]; then
+      ownership="$("${argo[@]}" get "$application" -o 'jsonpath={.metadata.labels.app\.kubernetes\.io/part-of}{"|"}{.metadata.labels.devops-capstone\.io/environment}{"|"}{.spec.destination.namespace}{"|"}{.spec.destination.server}{"|"}{.spec.source.helm.releaseName}{"|"}{.spec.source.path}')"
+      [[ "${ownership%$'\r'}" == "$project|$environment|$app_namespace|https://kubernetes.default.svc|$application_name|helm/$project-$workload_name" ]] ||
+        fail "Cannot confirm ownership of Argo CD Application $application_name."
       IFS='|' read -r deleting finalizers <<< "$app_state"
       if [[ -z "$deleting" ]]; then
         "${argo[@]}" patch "$application" --type=merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
@@ -46,22 +48,39 @@ cleanup_application() {
   fi
 
   # Clean up named resources that could remain if the Application was already absent.
-  namespace="$("${kube[@]}" get namespace capstone --ignore-not-found -o name)"
+  namespace="$("${kube[@]}" get namespace "$app_namespace" --ignore-not-found -o name)"
   [[ -n "$namespace" ]] || return 0
-  local -a app_resources=(ingress/devops-capstone configmap/devops-capstone-grafana-dashboard)
+  local -a app_resources=("ingress/$workload_name" "configmap/$workload_name-grafana-dashboard"
+    "deployment/$workload_name" "service/$workload_name")
   monitor_crd="$("${kube[@]}" get crd servicemonitors.monitoring.coreos.com --ignore-not-found -o name)"
   if [[ -n "$monitor_crd" ]]; then
-    app_resources+=(servicemonitors.monitoring.coreos.com/devops-capstone)
+    app_resources+=("servicemonitors.monitoring.coreos.com/$workload_name")
   fi
-  "${workloads[@]}" delete "${app_resources[@]}" --ignore-not-found --wait=false
+  # Validate every matching name before deleting any fallback resource.
+  local -a owned_resources=()
+  for resource in "${app_resources[@]}"; do
+    kind=${resource%/*}
+    name=${resource#*/}
+    remaining="$("${workloads[@]}" get "$resource" --ignore-not-found -o name)"
+    [[ -n "$remaining" ]] || continue
+    label_present="$("${workloads[@]}" get "$kind" --field-selector "metadata.name=$name" -l "$app_selector" -o name)"
+    [[ -n "$label_present" ]] || fail "Cannot confirm ownership of $app_namespace/$resource."
+    owned_resources+=("$resource")
+  done
+  for resource in "${owned_resources[@]}"; do
+    kind=${resource%/*}
+    name=${resource#*/}
+    "${workloads[@]}" delete "$kind" --field-selector "metadata.name=$name" -l "$app_selector" \
+      --ignore-not-found --wait=false
+  done
 
   # A deleted Application alone does not prove that its workloads have gone.
   deadline=$((SECONDS + 300))
   while (( SECONDS < deadline )); do
-    remaining="$("${workloads[@]}" get "${app_resources[@]}" deployment/devops-capstone service/devops-capstone \
+    remaining="$("${workloads[@]}" get "${app_resources[@]}" \
       --ignore-not-found -o name)"
     remaining+="$("${workloads[@]}" get replicasets,pods \
-      -l app.kubernetes.io/name=devops-capstone -o name)"
+      -l "$app_selector" -o name)"
     [[ -n "$remaining" ]] || return 0
     sleep 5
   done
@@ -104,6 +123,7 @@ remove_capstone_kubeconfig() {
 }
 
 require_commands terraform kubectl helm sed mktemp rm rmdir sleep
+load_deployment_identity
 configure_terraform
 prepare_plan_directory
 
@@ -111,17 +131,26 @@ terraform init -input=false
 terraform plan -destroy -input=false -out="$plan_file"
 confirm_plan 'Type yes to clean up Kubernetes and apply the saved destruction plan: '
 
-# The disposable cluster has this fixed name in Terraform, even after its output is gone.
-cluster_name=devops-capstone
 kube_context="arn:aws:eks:$AWS_REGION:$account_id:cluster/$cluster_name"
+aws_inventory cluster-guard
+vpc_id="$(aws_inventory vpc)" || fail 'Could not verify VPC ownership. Terraform destroy was not applied.'
+vpc_id=${vpc_id%$'\r'}
+
+# Compare the discovered identities with state when it is present.
+state_json="$(terraform show -json)"
 tracked_cluster=
 tracked_vpc=
-state_json="$(terraform show -json)"
 if [[ "${state_json%$'\r'}" != '{}' ]]; then
-  tracked_cluster="$(terraform state list -id="$cluster_name" aws_eks_cluster.main)"
-  tracked_vpc="$(terraform state list aws_vpc.main)"
+  tracked_cluster="$(terraform state list -id="$cluster_name" aws_eks_cluster.capstone aws_eks_cluster.main)"
+  tracked_vpc="$(terraform state list aws_vpc.capstone aws_vpc.main)"
 fi
 unset state_json
+if [[ -n "$tracked_vpc" ]]; then
+  state_vpc="$(terraform output -raw vpc_id)" ||
+    fail 'Could not read the tracked VPC ID from Terraform outputs. Terraform destroy was not applied.'
+  [[ -n "$vpc_id" && "$vpc_id" == "${state_vpc%$'\r'}" ]] ||
+    fail 'Discovered VPC disagrees with Terraform state. Terraform destroy was not applied.'
+fi
 
 cluster_exists=false
 if cluster_details="$(aws_cleanup_check eks describe-cluster --name "$cluster_name" \
@@ -137,22 +166,6 @@ else
   fail "Could not verify the EKS cluster $cluster_name. Terraform destroy was not applied."
 fi
 
-if [[ -n "$tracked_vpc" ]]; then
-  vpc_id="$(terraform output -raw vpc_id)" ||
-    fail 'Could not read the tracked VPC ID from Terraform outputs. Terraform destroy was not applied.'
-else
-  # A rerun can have no VPC state left. Check for a matching VPC before assuming it is gone.
-  vpc_id="$(aws_cleanup_check ec2 describe-vpcs \
-    --filters "Name=tag:Name,Values=$cluster_name-vpc" "Name=tag:Project,Values=$cluster_name" \
-    --query 'Vpcs[].VpcId' --output text)" ||
-    fail 'Could not locate the capstone VPC through AWS APIs. Terraform destroy was not applied.'
-fi
-vpc_id=${vpc_id%$'\r'}
-if [[ "$cluster_exists" == true || -n "$tracked_vpc" || ( -n "$vpc_id" && "$vpc_id" != None ) ]]; then
-  [[ "$vpc_id" =~ ^vpc-[0-9a-f]+$ ]] ||
-    fail 'Could not identify a unique capstone VPC. Terraform destroy was not applied.'
-fi
-
 if [[ "$cluster_exists" == true ]]; then
   [[ "$vpc_id" == "$cluster_vpc" ]] ||
     fail 'The EKS cluster VPC does not match the capstone VPC. Terraform destroy was not applied.'
@@ -160,23 +173,25 @@ if [[ "$cluster_exists" == true ]]; then
   kube=(kubectl --kubeconfig "$temporary_kubeconfig" --context "$kube_context" --request-timeout=15s)
   aws_capstone eks update-kubeconfig --name "$cluster_name" --alias "$kube_context" \
     --kubeconfig "$temporary_kubeconfig" &&
-    "${kube[@]}" get namespace argocd --ignore-not-found -o name >/dev/null ||
+    "${kube[@]}" get namespace "$argo_namespace" --ignore-not-found -o name >/dev/null ||
     fail "Kubernetes access to $cluster_name is unavailable. Terraform destroy was not applied."
   printf 'Removing the Argo CD Application, its Ingress and its managed workloads.\n'
   cleanup_application
 fi
 
 if [[ -n "$vpc_id" && "$vpc_id" != None ]]; then
-  wait_for_alb_cleanup "$cluster_name" "$vpc_id" 600
+  printf 'Verifying ALB, target group and security group cleanup in %s.\n' "$vpc_id"
+  aws_inventory verify-ingress "$vpc_id" ||
+    fail 'Could not verify ingress cleanup. Terraform destroy was not applied.'
 else
   printf 'The capstone VPC is already absent.\n'
 fi
 
 if [[ "$cluster_exists" == true ]]; then
-  helm uninstall aws-load-balancer-controller --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \
-    --namespace kube-system --ignore-not-found --wait --timeout 5m
-  helm uninstall argocd --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \
-    --namespace argocd --ignore-not-found --wait --timeout 5m
+  helm uninstall "$controller_release" --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \
+    --namespace "$controller_namespace" --ignore-not-found --wait --timeout 5m
+  helm uninstall "$argo_release" --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \
+    --namespace "$argo_namespace" --ignore-not-found --wait --timeout 5m
   uninstall_monitoring
 fi
 
@@ -203,7 +218,9 @@ if [[ "${state_json%$'\r'}" != '{}' ]]; then
   fi
 fi
 
-printf 'No managed resources remain in the infrastructure state.\n'
+printf 'No managed resources remain in the infrastructure state. Verifying AWS independently.\n'
+aws_inventory verify "$vpc_id"
+printf 'AWS verification confirmed two empty inventories for the disposable deployment.\n'
 # Resolve any relative KUBECONFIG paths from the directory used at startup.
 cd -- "$invocation_dir"
 remove_capstone_kubeconfig

@@ -1,0 +1,34 @@
+# Rendered by scripts/build.sh using deployment-identity.json.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ${application}
+  namespace: ${argo_namespace}
+  labels:
+    app.kubernetes.io/part-of: ${project}
+    devops-capstone.io/environment: ${environment}
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/sfcorey/devops-capstone.git
+    targetRevision: main
+    path: helm/${chart}
+    helm:
+      releaseName: ${application}
+      valuesObject:
+        project: ${project}
+        environment: ${environment}
+        nameOverride: ${workload}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ${namespace}
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    managedNamespaceMetadata:
+      labels:
+        app.kubernetes.io/part-of: ${project}
+        devops-capstone.io/environment: ${environment}
+    syncOptions:
+      - CreateNamespace=true

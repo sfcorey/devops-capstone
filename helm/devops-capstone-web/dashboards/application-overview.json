@@ -1,6 +1,6 @@
 {
   "uid": "devops-capstone-application",
-  "title": "DevOps Capstone - Application Overview",
+  "title": "DevOps Capstone __RELEASE__ __WORKLOAD__ Overview",
   "schemaVersion": 39,
   "editable": false,
   "time": { "from": "now-1h", "to": "now" },

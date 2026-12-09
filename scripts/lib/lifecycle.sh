@@ -12,6 +12,46 @@ require_commands() {
   done
 }
 
+load_deployment_identity() {
+  if [[ -n "${CAPSTONE_PYTHON:-}" ]]; then
+    python_cli=$CAPSTONE_PYTHON
+  elif command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
+    python_cli=python3
+  else
+    python_cli=python
+  fi
+  require_commands "$python_cli"
+  local identity_fields
+  identity_fields="$("$python_cli" "$repo_root/scripts/lib/identity.py" shell)" ||
+    fail 'Could not read the disposable deployment identity.'
+  local -a fields=()
+  while IFS= read -r field; do
+    fields+=("${field%$'\r'}")
+  done <<< "$identity_fields"
+  (( ${#fields[@]} == 9 )) || fail 'Incomplete deployment identity.'
+  project=${fields[0]}
+  environment=${fields[1]}
+  app_namespace=${fields[2]}
+  workload_name=${fields[3]}
+  application_name=${fields[4]}
+  cluster_name=${fields[5]}
+  application="applications.argoproj.io/$application_name"
+  app_selector="app.kubernetes.io/name=$workload_name,app.kubernetes.io/instance=$application_name,app.kubernetes.io/part-of=$project,devops-capstone.io/environment=$environment"
+  controller_release=${fields[6]}
+  controller_namespace=${fields[7]}
+  argo_namespace=${fields[8]}
+  argo_release=$argo_namespace
+  monitoring_release=monitoring
+  monitoring_namespace=monitoring
+  monitoring_version=94.6.0
+  prometheus_service="$monitoring_release-kube-prometheus-prometheus"
+  grafana_service="$monitoring_release-grafana"
+}
+
+aws_inventory() {
+  "$python_cli" "$repo_root/scripts/lib/aws_inventory.py" "$1" "$aws_cli" "$account_id" "${@:2}"
+}
+
 aws_capstone() {
   "$aws_cli" --profile "$AWS_PROFILE" --region "$AWS_REGION" \
     --no-cli-pager "$@"
@@ -123,14 +163,14 @@ confirm_plan() {
 }
 
 install_monitoring() {
-  local -a monitor_kube=(kubectl --context "$kube_context" --namespace monitoring)
-  local prometheus_workload=statefulset/prometheus-monitoring-kube-prometheus-prometheus
+  local -a monitor_kube=(kubectl --context "$kube_context" --namespace "$monitoring_namespace")
+  local prometheus_workload=statefulset/prometheus-$prometheus_service
 
   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update ||
     fail 'Could not register the Prometheus Helm repository. GitOps registration was stopped.'
-  helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
-    --version 94.6.0 --namespace monitoring --create-namespace --kube-context "$kube_context" \
-    --values "$repo_root/monitoring/values.yaml" --wait --wait-for-jobs --timeout 10m ||
+  helm upgrade --install "$monitoring_release" prometheus-community/kube-prometheus-stack \
+    --version "$monitoring_version" --namespace "$monitoring_namespace" --create-namespace --kube-context "$kube_context" \
+    --values "$repo_root/monitoring/kube-prometheus-stack/values.yaml" --wait --wait-for-jobs --timeout 10m ||
     fail 'Monitoring Helm installation or upgrade failed. GitOps registration was stopped.'
   kubectl --context "$kube_context" wait --for=condition=Established \
     crd/servicemonitors.monitoring.coreos.com --timeout=2m ||
@@ -139,28 +179,25 @@ install_monitoring() {
   # Helm waits for chart workloads, but the operator creates the Prometheus StatefulSet.
   "${monitor_kube[@]}" wait --for=create "$prometheus_workload" --timeout=2m ||
     fail 'The Prometheus StatefulSet did not appear. GitOps registration was stopped.'
-  "${monitor_kube[@]}" rollout status deployment/monitoring-kube-prometheus-operator \
-    deployment/monitoring-grafana deployment/monitoring-kube-state-metrics \
-    daemonset/monitoring-prometheus-node-exporter "$prometheus_workload" --timeout=5m ||
+  "${monitor_kube[@]}" rollout status "deployment/$monitoring_release-kube-prometheus-operator" \
+    "deployment/$grafana_service" "deployment/$monitoring_release-kube-state-metrics" \
+    "daemonset/$monitoring_release-prometheus-node-exporter" "$prometheus_workload" --timeout=5m ||
     fail 'Monitoring workloads did not become ready. GitOps registration was stopped.'
 }
 
 uninstall_monitoring() {
-  helm uninstall monitoring --namespace monitoring --kubeconfig "$temporary_kubeconfig" \
+  helm uninstall "$monitoring_release" --namespace "$monitoring_namespace" --kubeconfig "$temporary_kubeconfig" \
     --kube-context "$kube_context" --ignore-not-found --wait --timeout 5m ||
     fail 'Monitoring Helm uninstall failed. Terraform destroy was not applied.'
-  kubectl --kubeconfig "$temporary_kubeconfig" --context "$kube_context" \
-    delete namespace monitoring --ignore-not-found --wait=true --timeout=5m ||
-    fail 'Monitoring namespace cleanup failed. Terraform destroy was not applied.'
-  # Helm retains CRDs from crds/. They are cluster-wide and can be shared by other releases.
-  printf 'Monitoring release and namespace removed. Shared monitoring CRDs were left for cluster teardown.\n'
+  # Leave the namespace and shared CRDs to cluster teardown.
+  printf 'Monitoring release removed. Its namespace and shared CRDs remain for cluster teardown.\n'
 }
 
 wait_for_alb_hostname() {
   local deadline=$((SECONDS + $1)) hostname
   local hostname_pattern="^[a-zA-Z0-9][a-zA-Z0-9-]*[.](elb[.]${AWS_REGION}|${AWS_REGION}[.]elb)[.]amazonaws[.]com$"
   while (( SECONDS < deadline )); do
-    if hostname="$("${kube[@]}" -n capstone get ingress/devops-capstone --ignore-not-found \
+    if hostname="$("${kube[@]}" -n "$app_namespace" get "ingress/$workload_name" --ignore-not-found \
       -o 'jsonpath={.status.loadBalancer.ingress[0].hostname}')"; then
       hostname=${hostname%$'\r'}
       if [[ "$hostname" =~ $hostname_pattern ]]; then
@@ -170,7 +207,7 @@ wait_for_alb_hostname() {
     fi
     sleep 5
   done
-  fail 'Timed out waiting for an ALB hostname on ingress capstone/devops-capstone.'
+  fail "Timed out waiting for an ALB hostname on ingress $app_namespace/$workload_name."
 }
 
 wait_for_application_http() {
@@ -195,68 +232,4 @@ aws_cleanup_check() {
   # These queries contain AWS tag paths, never local filesystem arguments.
   MSYS2_ARG_CONV_EXCL='*' AWS_MAX_ATTEMPTS=1 aws_capstone \
     --cli-connect-timeout 5 --cli-read-timeout 10 "$@"
-}
-
-list_ingress_aws_resources() {
-  local cluster=$1 vpc=$2 deadline=$3 stack=capstone/devops-capstone
-  local albs groups arns arn tags security_groups security_group
-  local cluster_tag="Key=='elbv2.k8s.aws/cluster' && Value=='$cluster'"
-  local stack_tag="Key=='ingress.k8s.aws/stack' && Value=='$stack'"
-  local backend_tag="Key=='elbv2.k8s.aws/resource' && Value=='backend-sg'"
-
-  albs="$(aws_cleanup_check elbv2 describe-load-balancers \
-    --query "LoadBalancers[?VpcId=='$vpc' && Type=='application'].LoadBalancerArn" --output text)" || return 1
-  groups="$(aws_cleanup_check elbv2 describe-target-groups \
-    --query "TargetGroups[?VpcId=='$vpc'].TargetGroupArn" --output text)" || return 1
-  arns="$albs"$'\n'"$groups"
-  while IFS= read -r arn; do
-    arn=${arn%$'\r'}
-    [[ -n "$arn" && "$arn" != None ]] || continue
-    (( SECONDS < deadline )) || return 1
-    if ! tags="$(aws_cleanup_check elbv2 describe-tags --resource-arns "$arn" \
-      --query "TagDescriptions[?Tags[?$cluster_tag] && Tags[?$stack_tag]].ResourceArn" --output text 2>&1)"; then
-      # A resource can disappear between the inventory and tag lookups.
-      case "$tags" in
-        *'(LoadBalancerNotFound)'*|*'(TargetGroupNotFound)'*) continue ;;
-        *) printf '%s\n' "$tags" >&2; return 1 ;;
-      esac
-    fi
-    tags=${tags%$'\r'}
-    if [[ -n "$tags" && "$tags" != None ]]; then
-      printf '%s\n' "$arn"
-    fi
-  done <<< "${arns//$'\t'/$'\n'}"
-
-  # The controller's shared backend group has a cluster tag but no Ingress stack tag.
-  security_groups="$(aws_cleanup_check ec2 describe-security-groups \
-    --filters "Name=vpc-id,Values=$vpc" "Name=tag:elbv2.k8s.aws/cluster,Values=$cluster" \
-    --query "SecurityGroups[?Tags[?$stack_tag] || Tags[?$backend_tag]].GroupId" --output text)" || return 1
-  while IFS= read -r security_group; do
-    security_group=${security_group%$'\r'}
-    if [[ -n "$security_group" && "$security_group" != None ]]; then
-      printf '%s\n' "$security_group"
-    fi
-  done <<< "${security_groups//$'\t'/$'\n'}"
-}
-
-wait_for_alb_cleanup() {
-  local cluster=$1 vpc=$2 deadline=$((SECONDS + $3)) remaining= empty_checks=0
-  [[ "$cluster" =~ ^[a-zA-Z0-9_-]+$ && "$vpc" =~ ^vpc-[0-9a-f]+$ ]] ||
-    fail 'Invalid cluster or VPC for ALB cleanup verification. Terraform destroy was not applied.'
-  printf 'Verifying ALB, target group and security group cleanup in %s.\n' "$vpc"
-  while (( SECONDS < deadline )); do
-    remaining="$(list_ingress_aws_resources "$cluster" "$vpc" "$deadline")" ||
-      fail 'Could not verify ALB cleanup through AWS APIs. Terraform destroy was not applied.'
-    if [[ -z "$remaining" ]]; then
-      # Require consecutive empty inventories to allow for deletion propagation.
-      empty_checks=$((empty_checks + 1))
-      if (( empty_checks == 2 && SECONDS < deadline )); then
-        return 0
-      fi
-    else
-      empty_checks=0
-    fi
-    sleep 5
-  done
-  fail "Timed out verifying ALB cleanup in $vpc. Remaining resources: ${remaining:-unknown}. Terraform destroy was not applied."
 }

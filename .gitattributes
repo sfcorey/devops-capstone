@@ -1,3 +1,4 @@
 /scripts/build.sh text eol=lf
-/scripts/capstone-common.sh text eol=lf
+/scripts/lib/*.sh text eol=lf
 /scripts/destroy.sh text eol=lf
+/tests/*.sh text eol=lf

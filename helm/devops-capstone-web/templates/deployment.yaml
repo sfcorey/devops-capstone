@@ -1,21 +1,21 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .Chart.Name }}
+  name: {{ include "devops-capstone-web.name" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "devops-capstone.selectorLabels" . | nindent 4 }}
+    {{- include "devops-capstone-web.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
-      {{- include "devops-capstone.selectorLabels" . | nindent 6 }}
+      {{- include "devops-capstone-web.selectorLabels" . | nindent 6 }}
   strategy:
     type: RollingUpdate
   template:
     metadata:
       labels:
-        {{- include "devops-capstone.selectorLabels" . | nindent 8 }}
+        {{- include "devops-capstone-web.labels" . | nindent 8 }}
     spec:
       securityContext:
         runAsNonRoot: true
@@ -23,7 +23,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: {{ .Chart.Name }}
+        - name: {{ include "devops-capstone-web.name" . }}
           image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
           ports:
             - name: http

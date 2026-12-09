@@ -1,6 +1,6 @@
 output "vpc_id" {
   description = "ID of the capstone VPC."
-  value       = aws_vpc.main.id
+  value       = aws_vpc.capstone.id
 }
 
 output "public_subnet_ids" {
@@ -20,7 +20,7 @@ output "availability_zones" {
 
 output "nat_gateway_ids" {
   description = "Public NAT gateway IDs in availability zone order."
-  value       = aws_nat_gateway.public[*].id
+  value       = aws_nat_gateway.egress[*].id
 }
 
 output "private_route_table_ids" {
@@ -30,22 +30,22 @@ output "private_route_table_ids" {
 
 output "eks_cluster_name" {
   description = "Name of the EKS cluster."
-  value       = aws_eks_cluster.main.name
+  value       = aws_eks_cluster.capstone.name
 }
 
 output "eks_cluster_endpoint" {
   description = "Kubernetes API endpoint of the EKS cluster."
-  value       = aws_eks_cluster.main.endpoint
+  value       = aws_eks_cluster.capstone.endpoint
 }
 
 output "eks_cluster_version" {
   description = "Kubernetes version of the EKS cluster."
-  value       = aws_eks_cluster.main.version
+  value       = aws_eks_cluster.capstone.version
 }
 
 output "eks_node_group_name" {
   description = "Name of the managed EKS worker node group."
-  value       = aws_eks_node_group.worker.node_group_name
+  value       = aws_eks_node_group.general.node_group_name
 }
 
 output "aws_load_balancer_controller_role_arn" {

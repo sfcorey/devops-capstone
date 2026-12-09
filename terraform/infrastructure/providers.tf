@@ -12,8 +12,6 @@ provider "aws" {
   profile = "capstone"
 
   default_tags {
-    tags = {
-      Project = local.project
-    }
+    tags = local.common_tags
   }
 }

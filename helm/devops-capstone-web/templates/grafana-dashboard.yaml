@@ -1,0 +1,13 @@
+{{- if .Values.grafanaDashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "devops-capstone-web.name" . }}-grafana-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "devops-capstone-web.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  {{ .Release.Name }}-overview.json: |-
+    {{- .Files.Get "dashboards/application-overview.json" | replace "__NAMESPACE__" .Release.Namespace | replace "__JOB__" (include "devops-capstone-web.name" .) | replace "__RELEASE__" (.Values.environment | title) | replace "__WORKLOAD__" (include "devops-capstone-web.name" . | title) | nindent 4 }}
+{{- end }}

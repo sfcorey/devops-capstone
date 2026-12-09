@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-capstone-example
+  labels:
+    app.kubernetes.io/part-of: devops-capstone
+    devops-capstone.io/environment: example

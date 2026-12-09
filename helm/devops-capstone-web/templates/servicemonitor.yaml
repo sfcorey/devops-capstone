@@ -2,14 +2,14 @@
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: {{ .Chart.Name }}
+  name: {{ include "devops-capstone-web.name" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "devops-capstone.selectorLabels" . | nindent 4 }}
+    {{- include "devops-capstone-web.labels" . | nindent 4 }}
 spec:
   selector:
     matchLabels:
-      {{- include "devops-capstone.selectorLabels" . | nindent 6 }}
+      {{- include "devops-capstone-web.selectorLabels" . | nindent 6 }}
   endpoints:
     - port: http
       path: {{ .Values.serviceMonitor.path | quote }}

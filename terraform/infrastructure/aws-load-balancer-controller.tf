@@ -1,18 +1,21 @@
 locals {
-  aws_load_balancer_controller_name = "${local.eks_name}-eks-aws-load-balancer-controller"
+  ingress_controller_role_name   = "${local.name_prefix}-ingress-lbc-role-${data.aws_region.current.region}"
+  ingress_controller_policy_name = "${local.name_prefix}-ingress-lbc-policy-${data.aws_region.current.region}"
 }
 
 resource "aws_iam_policy" "aws_load_balancer_controller" {
-  name   = local.aws_load_balancer_controller_name
+  name   = local.ingress_controller_policy_name
   policy = file("${path.module}/aws-load-balancer-controller-v3.7.1-iam-policy.json")
 
   tags = {
-    Name = local.aws_load_balancer_controller_name
+    Name      = local.ingress_controller_policy_name
+    Component = "ingress"
+    Purpose   = "lbc-policy"
   }
 }
 
 resource "aws_iam_role" "aws_load_balancer_controller" {
-  name = local.aws_load_balancer_controller_name
+  name = local.ingress_controller_role_name
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -22,14 +25,16 @@ resource "aws_iam_role" "aws_load_balancer_controller" {
       Condition = {
         StringEquals = {
           "${trimprefix(aws_iam_openid_connect_provider.eks.url, "https://")}:aud" = "sts.amazonaws.com"
-          "${trimprefix(aws_iam_openid_connect_provider.eks.url, "https://")}:sub" = "system:serviceaccount:kube-system:aws-load-balancer-controller"
+          "${trimprefix(aws_iam_openid_connect_provider.eks.url, "https://")}:sub" = "system:serviceaccount:${local.deployment_identity.controller_namespace}:${local.deployment_identity.controller_service_account}"
         }
       }
     }]
   })
 
   tags = {
-    Name = local.aws_load_balancer_controller_name
+    Name      = local.ingress_controller_role_name
+    Component = "ingress"
+    Purpose   = "lbc-role"
   }
 }
 

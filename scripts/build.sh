@@ -7,7 +7,7 @@ source "$repo_root/scripts/lib/lifecycle.sh"
 
 require_commands terraform kubectl helm curl sed mktemp rm rmdir sleep
 load_deployment_identity
-application_manifest="$("$python_cli" "$repo_root/scripts/lib/identity.py" application)" ||
+application_manifest="$(render_application)" ||
   fail 'Could not render the Argo CD Application.'
 configure_terraform
 prepare_plan_directory

@@ -13,33 +13,42 @@ require_commands() {
 }
 
 load_deployment_identity() {
-  if [[ -n "${CAPSTONE_PYTHON:-}" ]]; then
-    python_cli=$CAPSTONE_PYTHON
-  elif command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
-    python_cli=python3
-  else
-    python_cli=python
-  fi
-  require_commands "$python_cli"
-  local identity_fields
-  identity_fields="$("$python_cli" "$repo_root/scripts/lib/identity.py" shell)" ||
+  local line key value
+  local -A fields=()
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line=${line%$'\r'}
+    [[ -n "$line" ]] || continue
+    [[ "$line" =~ ^([a-z_]+)=([a-z][a-z0-9]*(-[a-z0-9]+)*)$ ]] ||
+      fail 'Invalid deployment identity line. Expected key=value.'
+    key=${BASH_REMATCH[1]}
+    value=${BASH_REMATCH[2]}
+    case "$key" in
+      project|environment|workload|aws_cluster_suffix|aws_vpc_suffix|controller_namespace|controller_service_account|argo_namespace) ;;
+      legacy_environmentless_names)
+        [[ "$value" == true || "$value" == false ]] || fail "Invalid boolean for $key." ;;
+      *) fail "Unknown deployment identity key: $key." ;;
+    esac
+    [[ ! -v "fields[$key]" ]] || fail "Duplicate deployment identity key: $key."
+    fields[$key]=$value
+  done < "$repo_root/terraform/infrastructure/deployment-identity.conf" ||
     fail 'Could not read the disposable deployment identity.'
-  local -a fields=()
-  while IFS= read -r field; do
-    fields+=("${field%$'\r'}")
-  done <<< "$identity_fields"
   (( ${#fields[@]} == 9 )) || fail 'Incomplete deployment identity.'
-  project=${fields[0]}
-  environment=${fields[1]}
-  app_namespace=${fields[2]}
-  workload_name=${fields[3]}
-  application_name=${fields[4]}
-  cluster_name=${fields[5]}
+
+  project=${fields[project]}
+  environment=${fields[environment]}
+  app_namespace="$project-$environment"
+  workload_name=${fields[workload]}
+  application_name="$app_namespace-$workload_name"
+  (( ${#application_name} <= 53 )) || fail 'Application identity exceeds the Helm release name limit.'
+  chart_name="$project-$workload_name"
+  cluster_name="$app_namespace-${fields[aws_cluster_suffix]}"
+  vpc_name="$app_namespace-${fields[aws_vpc_suffix]}"
+  legacy_names=${fields[legacy_environmentless_names]}
   application="applications.argoproj.io/$application_name"
   app_selector="app.kubernetes.io/name=$workload_name,app.kubernetes.io/instance=$application_name,app.kubernetes.io/part-of=$project,devops-capstone.io/environment=$environment"
-  controller_release=${fields[6]}
-  controller_namespace=${fields[7]}
-  argo_namespace=${fields[8]}
+  controller_release=${fields[controller_service_account]}
+  controller_namespace=${fields[controller_namespace]}
+  argo_namespace=${fields[argo_namespace]}
   argo_release=$argo_namespace
   monitoring_release=monitoring
   monitoring_namespace=monitoring
@@ -48,9 +57,22 @@ load_deployment_identity() {
   grafana_service="$monitoring_release-grafana"
 }
 
-aws_inventory() {
-  "$python_cli" "$repo_root/scripts/lib/aws_inventory.py" "$1" "$aws_cli" "$account_id" "${@:2}"
+render_application() {
+  local manifest
+  manifest="$(sed -e 's/\r$//' \
+    -e 's/${application}/'"$application_name"'/g' \
+    -e 's/${argo_namespace}/'"$argo_namespace"'/g' \
+    -e 's/${project}/'"$project"'/g' \
+    -e 's/${environment}/'"$environment"'/g' \
+    -e 's/${namespace}/'"$app_namespace"'/g' \
+    -e 's/${workload}/'"$workload_name"'/g' \
+    -e 's/${chart}/'"$chart_name"'/g' \
+    "$repo_root/gitops/applications/$application_name.yaml")" || return 1
+  [[ -n "$manifest" && "$manifest" != *'${'* ]] || return 1
+  printf '%s\n' "$manifest"
 }
+
+source "$repo_root/scripts/lib/aws-inventory.sh"
 
 aws_capstone() {
   "$aws_cli" --profile "$AWS_PROFILE" --region "$AWS_REGION" \

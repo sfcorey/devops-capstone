@@ -5,7 +5,9 @@ repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 if [[ ${1:-} == mock ]]; then
   scenario=$2
-  export CAPSTONE_PYTHON=mock_python
+  python() { printf 'Unexpected Python invocation\n' >> "$MOCK_LOG"; return 99; }
+  python3() { python "$@"; }
+  py() { python "$@"; }
   export TF_VAR_eks_admin_role_arn=arn:aws:iam::023266517049:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdministratorAccess_0123456789abcdef
   export TF_VAR_eks_admin_public_cidr=8.8.8.8/32
 
@@ -35,18 +37,57 @@ if [[ ${1:-} == mock ]]; then
 
   aws() {
     printf 'aws %s\n' "$*" >> "$MOCK_LOG"
+    local phase=before arn=arn:aws:elasticloadbalancing:us-east-1:023266517049:loadbalancer/app/example/abcd
+    if grep -q '^terraform apply ' "$MOCK_LOG"; then phase=after; fi
     case "$*" in
-      *'sts get-caller-identity'*) printf '023266517049\n' ;;
+      *'sts get-caller-identity'*) printf '023266517049\r\n' ;;
+      *'eks list-clusters'*)
+        if [[ "$scenario" == stale ]]; then printf '|devops-capstone\r\n'
+        elif [[ "$scenario" == paginated && "$*" != *'--next-token'* ]]; then printf 'page+/=|\r\n'
+        elif [[ "$scenario" == repeated-page ]]; then printf 'repeat|\r\n'
+        elif [[ "$phase" == before && "$scenario" =~ ^(partial|foreign|ingress-failure|cascade)$ ]]; then
+          printf '|devops-capstone-demo-eks-cluster\r\n'
+        else printf '|\r\n'; fi ;;
+      *'eks describe-cluster'*'join('*)
+        if [[ "$scenario" == stale ]]; then
+          printf 'arn:aws:eks:us-east-1:023266517049:cluster/devops-capstone@false@true\r\n'
+        else
+          printf 'arn:aws:eks:us-east-1:023266517049:cluster/devops-capstone-demo-eks-cluster@true@false\r\n'
+        fi ;;
       *'eks describe-cluster'*)
-        if [[ "$scenario" == partial || "$scenario" == foreign || "$scenario" == ingress-failure || "$scenario" == cascade ]]; then
-          printf 'arn:aws:eks:us-east-1:023266517049:cluster/devops-capstone-demo-eks-cluster\tvpc-abcd\n'
+        if [[ "$scenario" =~ ^(partial|foreign|ingress-failure|cascade)$ ]]; then
+          printf 'arn:aws:eks:us-east-1:023266517049:cluster/devops-capstone-demo-eks-cluster\tvpc-abcd\r\n'
         else
           printf '(ResourceNotFoundException)\n' >&2
           return 254
         fi ;;
-      *'describe-nodegroup'*) printf '2\n' ;;
+      *'ec2 describe-vpcs'*)
+        if [[ "$scenario" == ambiguous ]]; then printf '|vpc-abcd@true,vpc-aaaa@true\r\n'
+        elif [[ "$scenario" == invalid ]]; then printf 'None\r\n'
+        elif [[ "$scenario" == build || ( "$phase" == before && "$scenario" =~ ^(partial|foreign|ingress-failure|cascade)$ ) ]]; then
+          printf '|vpc-abcd@true\r\n'
+        else printf '|\r\n'; fi ;;
+      *'describe-nodegroup'*) printf '2\r\n' ;;
       *'update-kubeconfig'*) ;;
-      *'describe-load-balancers'*|*'describe-target-groups'*|*'describe-security-groups'*) ;;
+      *'describe-security-groups'*)
+        if [[ "$scenario" == ingress-failure ]]; then printf 'AccessDenied\n' >&2; return 254; fi
+        printf '|\r\n' ;;
+      *'describe-volumes'*)
+        if [[ "$scenario" == aws-failure ]]; then printf 'AccessDenied\n' >&2; return 254; fi
+        printf '|\r\n' ;;
+      *'describe-load-balancers'*)
+        if [[ "$scenario" == owned-elb && "$(grep -c '^aws .*describe-load-balancers' "$MOCK_LOG")" == 1 ]]; then
+          printf '|%s@vpc-abcd,%s@vpc-ffff\r\n' "$arn" "${arn%/*}/ffff"
+          return
+        fi
+        if [[ "$scenario" == incomplete-elb ]]; then
+          printf '|arn:aws:elasticloadbalancing:us-east-1:023266517049:loadbalancer/app/example/abcd@vpc-abcd\r\n'
+        else printf '|\r\n'; fi ;;
+      *'describe-instances'*|*'describe-nat-gateways'*|*'describe-addresses'*|*'describe-target-groups'*) printf '|\r\n' ;;
+      *'describe-tags'*)
+        if [[ "$scenario" == owned-elb ]]; then
+          printf '|%s@true@true,%s@false@true\r\n' "$arn" "${arn%/*}/ffff"
+        else printf '|\r\n'; fi ;;
       *) return 99 ;;
     esac
   }
@@ -92,22 +133,6 @@ if [[ ${1:-} == mock ]]; then
   curl() { printf '200' >&2; }
   sleep() { :; }
 
-  mock_python() {
-    case "$1" in
-      */identity.py) "${CAPSTONE_TEST_PYTHON:-python3}" "$@" ;;
-      */aws_inventory.py)
-        printf 'inventory %s\n' "$2" >> "$MOCK_LOG"
-        case "$2:$scenario" in
-          'cluster-guard:stale') return 10 ;;
-          'vpc:ambiguous') return 11 ;;
-          'verify:aws-failure') return 12 ;;
-          'verify-ingress:ingress-failure') return 13 ;;
-          'vpc:partial'|'vpc:foreign'|'vpc:build'|'vpc:ingress-failure'|'vpc:cascade') printf 'vpc-abcd\n' ;;
-        esac ;;
-      *) return 99 ;;
-    esac
-  }
-
   if [[ "$scenario" == build ]]; then
     source "$repo_root/scripts/build.sh"
   else
@@ -120,7 +145,7 @@ export MOCK_LOG
 MOCK_LOG="$(mktemp)"
 trap 'rm -f -- "$MOCK_LOG"' EXIT
 
-for scenario in build partial cascade empty foreign stale ambiguous ingress-failure aws-failure cancelled; do
+for scenario in build partial cascade empty foreign stale ambiguous ingress-failure aws-failure paginated repeated-page invalid incomplete-elb owned-elb cancelled; do
   : > "$MOCK_LOG"
   status=0
   confirmation=yes
@@ -142,16 +167,22 @@ for scenario in build partial cascade empty foreign stale ambiguous ingress-fail
     empty)
       [[ "$status" == 0 && "$output" == *'confirmed two empty inventories'* ]] &&
         ! grep -q '^kubectl .* delete ' "$MOCK_LOG" ;;
-    foreign|stale|ambiguous|cancelled)
+    foreign|stale|ambiguous|repeated-page|invalid|cancelled)
       [[ "$status" != 0 ]] &&
         ! grep -Eq '^(terraform apply |kubectl .* delete )' "$MOCK_LOG" ;;
+    owned-elb)
+      [[ "$status" == 0 && "$output" == *'/abcd'* && "$output" != *'/ffff'* ]] &&
+        [[ "$(grep -c '^aws .*describe-load-balancers' "$MOCK_LOG")" == 3 ]] ;;
+    paginated)
+      [[ "$status" == 0 && "$output" == *'confirmed two empty inventories'* ]] &&
+        grep -q -- '--next-token=page+/=' "$MOCK_LOG" ;;
     ingress-failure)
       [[ "$status" != 0 && "$output" == *'Could not verify ingress cleanup'* ]] &&
         ! grep -Eq '^(terraform apply |helm uninstall )' "$MOCK_LOG" ;;
-    aws-failure)
+    aws-failure|incomplete-elb)
       [[ "$status" != 0 && "$output" != *'confirmed two empty inventories'* ]] &&
-        grep -q '^inventory verify$' "$MOCK_LOG" ;;
-  esac && printf 'PASS %s\n' "$scenario" || {
+        grep -q '^aws .*describe-volumes' "$MOCK_LOG" ;;
+  esac && ! grep -q 'Unexpected Python invocation' "$MOCK_LOG" && printf 'PASS %s\n' "$scenario" || {
     printf 'FAIL %s (status %s)\n%s\n' "$scenario" "$status" "$output" >&2
     cat "$MOCK_LOG" >&2
     exit 1

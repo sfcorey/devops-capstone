@@ -1,4 +1,4 @@
-# Rendered by scripts/build.sh using deployment-identity.json.
+# Rendered by scripts/build.sh using deployment-identity.conf.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

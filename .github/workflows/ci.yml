@@ -40,7 +40,7 @@ jobs:
           if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             if git diff --no-renames --quiet "$BASE_SHA" HEAD -- \
               Dockerfile .dockerignore requirements.txt requirements.lock \
-              app.py gunicorn_metrics.py start_gunicorn.py test_app.py .github/; then
+              app.py gunicorn_metrics.py start_gunicorn.py test_app.py .github/ security/; then
               echo 'image=false' >> "$GITHUB_OUTPUT"
               echo 'Image build skipped. No application, container, or CI inputs changed.' >> "$GITHUB_STEP_SUMMARY"
               exit 0
@@ -67,7 +67,9 @@ jobs:
 
       - name: Run application tests
         timeout-minutes: 3
-        run: python -m unittest discover -v
+        run: |
+          python -m unittest discover -v
+          python -m unittest discover -s tests -p test_vulnerability_policy.py -v
 
       - name: Run Bandit
         timeout-minutes: 5
@@ -159,6 +161,14 @@ jobs:
             --output "$RUNNER_TEMP/security-reports/sbom.cdx.json" "$CI_IMAGE" \
             2>&1 | tee "$RUNNER_TEMP/security-reports/sbom.log"
 
+      - name: Enforce security policy
+        timeout-minutes: 3
+        if: ${{ !cancelled() && steps.changes.outcome == 'success' }}
+        env:
+          IMAGE_REQUIRED: ${{ steps.changes.outputs.image }}
+          IMAGE_ID: ${{ steps.build.outputs.image-id }}
+        run: bash .github/scripts/security-gate.sh "$RUNNER_TEMP/security-reports"
+
       - name: Retain security reports and SBOM
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -167,13 +177,6 @@ jobs:
           path: ${{ runner.temp }}/security-reports/
           retention-days: 30
           if-no-files-found: warn
-
-      - name: Enforce security policy
-        if: ${{ !cancelled() && steps.changes.outcome == 'success' }}
-        env:
-          IMAGE_REQUIRED: ${{ steps.changes.outputs.image }}
-          IMAGE_ID: ${{ steps.build.outputs.image-id }}
-        run: bash .github/scripts/security-gate.sh "$RUNNER_TEMP/security-reports"
 
       - name: Archive the validated image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'

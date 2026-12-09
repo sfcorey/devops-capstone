@@ -1,0 +1,743 @@
+{
+  "schema_version": 1,
+  "review_inputs_sha256": "3f2bb300a6e6d069183c4a3f18b2df13c79549c5f2acf16c49a9f04f8dfd5a41",
+  "findings": [
+    {
+      "advisory": "CVE-2026-76642",
+      "source": "util-linux",
+      "packages": [
+        "libuuid1"
+      ],
+      "version": "2.41.5-0+deb13u1",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "not_applicable",
+      "state": "reviewed",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-76642",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The finding targets mount-helper post-hooks. Inspection of the pinned amd64 image showed libuuid but no libmount or mount, umount, or nsenter executables. The glibc-only overlay does not supply them.",
+      "remediation_trigger": "Recheck after a base change or if mount, namespace, or libmount functionality is added. Remove the disposition when Debian offers a fix."
+    },
+    {
+      "advisory": "CVE-2026-78408",
+      "source": "util-linux",
+      "packages": [
+        "libuuid1"
+      ],
+      "version": "2.41.5-0+deb13u1",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "not_applicable",
+      "state": "reviewed",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-78408",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The finding targets nsenter cgroup joining. Inspection of the pinned amd64 image showed libuuid but no libmount or mount, umount, or nsenter executables. The glibc-only overlay does not supply them.",
+      "remediation_trigger": "Recheck after a base change or if mount, namespace, or libmount functionality is added. Remove the disposition when Debian offers a fix."
+    },
+    {
+      "advisory": "CVE-2026-78409",
+      "source": "util-linux",
+      "packages": [
+        "libuuid1"
+      ],
+      "version": "2.41.5-0+deb13u1",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "not_applicable",
+      "state": "reviewed",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-78409",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The finding targets X-mount.subdir. Inspection of the pinned amd64 image showed libuuid but no libmount or mount, umount, or nsenter executables. The glibc-only overlay does not supply them.",
+      "remediation_trigger": "Recheck after a base change or if mount, namespace, or libmount functionality is added. Remove the disposition when Debian offers a fix."
+    },
+    {
+      "advisory": "CVE-2026-78410",
+      "source": "util-linux",
+      "packages": [
+        "libuuid1"
+      ],
+      "version": "2.41.5-0+deb13u1",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "not_applicable",
+      "state": "reviewed",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-78410",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The finding targets restricted bind mounts. Inspection of the pinned amd64 image showed libuuid but no libmount or mount, umount, or nsenter executables. The glibc-only overlay does not supply them.",
+      "remediation_trigger": "Recheck after a base change or if mount, namespace, or libmount functionality is added. Remove the disposition when Debian offers a fix."
+    },
+    {
+      "advisory": "CVE-2025-69720",
+      "source": "ncurses",
+      "packages": [
+        "libncursesw6",
+        "libtinfo6"
+      ],
+      "version": "6.5+20250216-2",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "not_applicable",
+      "state": "reviewed",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2025-69720",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The CVE is in the infocmp command. Filesystem inspection found the two libraries and no infocmp executable. The glibc-only overlay does not supply it.",
+      "remediation_trigger": "Recheck if ncurses tooling or the base changes. Remove the disposition when Debian offers a fix."
+    },
+    {
+      "advisory": "CVE-2026-137951",
+      "source": "expat",
+      "packages": [
+        "libexpat1"
+      ],
+      "version": "2.9.0-1~deb13u1",
+      "architecture": "amd64",
+      "severity": "UNKNOWN",
+      "decision": "not_applicable",
+      "state": "reviewed",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-137951",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108",
+        "https://raw.githubusercontent.com/libexpat/libexpat/R_2_9_0/expat/lib/xmlparse.c"
+      ],
+      "justification": "The issue requires XML_GE=0 plus XML_UNICODE. Both pinned amd64 Expat ELF libraries contain the XML_GE and XML_BLAP_MAX_AMP feature list entries compiled only with XML_GE=1.",
+      "remediation_trigger": "Recheck the feature list if the Expat binary, base, or architecture changes. Remove the disposition when Debian offers a fix."
+    },
+    {
+      "advisory": "CVE-2026-145112",
+      "source": "glibc",
+      "packages": [
+        "libc-bin",
+        "libc6"
+      ],
+      "version": "2.41-12+deb13u6",
+      "architecture": "amd64",
+      "severity": "UNKNOWN",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-145112",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "Reachability remains under investigation. The glibc POSIX regex allocation-failure path remains installed. The amd64 ELF inventory found regcomp/regexec imports in libformw and libkrb5 and regcomp in localedef, but none in the Python executable or MarkupSafe. Flask and Gunicorn use Python regex APIs; no direct request path to native POSIX regex was identified. Indirect native reachability remains unresolved.",
+      "remediation_trigger": "Trace loaded native dependencies and POSIX regex calls for the served workload, or apply a Debian security fix when published.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-146837",
+      "source": "glibc",
+      "packages": [
+        "libc-bin",
+        "libc6"
+      ],
+      "version": "2.41-12+deb13u6",
+      "architecture": "amd64",
+      "severity": "UNKNOWN",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-146837",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "Reachability remains under investigation. The issue is in libc catopen catalog path handling. No direct catopen import was observed among the pinned amd64 image ELFs and MarkupSafe. LANG is C.UTF-8 and the application does not let HTTP input select LANG or message catalogs. Deployed filesystem and indirect catalog reachability have not been fully verified for deployment.",
+      "remediation_trigger": "Verify runtime environment, catalog call paths and mount/write boundaries, or apply a Debian fix when published.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-146838",
+      "source": "glibc",
+      "packages": [
+        "libc-bin",
+        "libc6"
+      ],
+      "version": "2.41-12+deb13u6",
+      "architecture": "amd64",
+      "severity": "UNKNOWN",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-146838",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "Reachability remains under investigation. The flaw affects CP1255/CP1258 wide-character conversion buffer sizing. Both conversion modules and locale tools are installed. The pinned amd64 filesystem contains C.UTF-8 and no yi_US locale or locale archive. No request-driven locale selection or affected conversion call path was identified. Recheck the rendered runtime locale and deployment boundaries before a non-applicability decision.",
+      "remediation_trigger": "Verify the deployed locale inventory and LANG/LC_ALL/LOCPATH controls or apply a reviewed Debian fix or upstream backport.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-115791",
+      "source": "python3.13",
+      "packages": [
+        "libpython3.13-minimal",
+        "libpython3.13-stdlib",
+        "python3.13-minimal",
+        "python3.13-venv"
+      ],
+      "version": "3.13.5-2+deb13u5",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-115791",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The Python tarfile and zipfile CLI modules exist. The application has no archive command or extraction path.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-82049",
+      "source": "python3.13",
+      "packages": [
+        "libpython3.13-minimal",
+        "libpython3.13-stdlib",
+        "python3.13-minimal",
+        "python3.13-venv"
+      ],
+      "version": "3.13.5-2+deb13u5",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-82049",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The tar extraction filters exist. The application does not extract uploaded or remote archives.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-15308",
+      "source": "python3.13",
+      "packages": [
+        "libpython3.13-minimal",
+        "libpython3.13-stdlib",
+        "python3.13-minimal",
+        "python3.13-venv"
+      ],
+      "version": "3.13.5-2+deb13u5",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-15308",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The Python HTML parser exists. Application routes do not parse client HTML.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-19445",
+      "source": "python3.13",
+      "packages": [
+        "libpython3.13-minimal",
+        "libpython3.13-stdlib",
+        "python3.13-minimal",
+        "python3.13-venv"
+      ],
+      "version": "3.13.5-2+deb13u5",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-19445",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "Python TLS exists. Gunicorn serves plain HTTP and has no TLS server context or SNI callback in this configuration.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-19553",
+      "source": "python3.13",
+      "packages": [
+        "libpython3.13-minimal",
+        "libpython3.13-stdlib",
+        "python3.13-minimal",
+        "python3.13-venv"
+      ],
+      "version": "3.13.5-2+deb13u5",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-19553",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "Python wrap_bio exists. The application has no outbound TLS client path using it.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-7210",
+      "source": "python3.13",
+      "packages": [
+        "libpython3.13-minimal",
+        "libpython3.13-stdlib",
+        "python3.13-minimal",
+        "python3.13-venv"
+      ],
+      "version": "3.13.5-2+deb13u5",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-7210",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "Python's built-in pyexpat and ElementTree are available. The application accepts no XML.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-113351",
+      "source": "expat",
+      "packages": [
+        "libexpat1"
+      ],
+      "version": "2.9.0-1~deb13u1",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-113351",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The parser is installed. No application route invokes Expat and resets a parser after untrusted XML.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-115506",
+      "source": "expat",
+      "packages": [
+        "libexpat1"
+      ],
+      "version": "2.9.0-1~deb13u1",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-115506",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "Expat entity processing exists. Application routes do not parse XML entities.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-117610",
+      "source": "expat",
+      "packages": [
+        "libexpat1"
+      ],
+      "version": "2.9.0-1~deb13u1",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-117610",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "Expat external entity handling is shipped. No application route invokes it.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-118370",
+      "source": "expat",
+      "packages": [
+        "libexpat1"
+      ],
+      "version": "2.9.0-1~deb13u1",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-118370",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The Expat attribute parser exists. No application route parses untrusted XML attributes.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-137992",
+      "source": "expat",
+      "packages": [
+        "libexpat1"
+      ],
+      "version": "2.9.0-1~deb13u1",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-137992",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The Expat declaration parser exists. No application route handles XML declarations or DTDs.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-119373",
+      "source": "sqlite3",
+      "packages": [
+        "libsqlite3-0"
+      ],
+      "version": "3.46.1-7+deb13u2",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-119373",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "FTS5 is compiled in. The app has no SQL or FTS query path.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-119374",
+      "source": "sqlite3",
+      "packages": [
+        "libsqlite3-0"
+      ],
+      "version": "3.46.1-7+deb13u2",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-119374",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "FTS5 is compiled in. The app does not open user-supplied databases or indexes.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-119379",
+      "source": "sqlite3",
+      "packages": [
+        "libsqlite3-0"
+      ],
+      "version": "3.46.1-7+deb13u2",
+      "architecture": "amd64",
+      "severity": "HIGH",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-119379",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The Session extension is compiled in. The app does not accept or apply changesets.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "CVE-2026-145577",
+      "source": "sqlite3",
+      "packages": [
+        "libsqlite3-0"
+      ],
+      "version": "3.46.1-7+deb13u2",
+      "architecture": "amd64",
+      "severity": "UNKNOWN",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/CVE-2026-145577",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "SQLite is installed. The app has no SQL execution or authorizer path.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "TEMP-0000000-071C74",
+      "source": "xz-utils",
+      "packages": [
+        "liblzma5"
+      ],
+      "version": "5.8.1-1+deb13u2",
+      "architecture": "amd64",
+      "severity": "UNKNOWN",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/TEMP-0000000-071C74",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "liblzma is installed. The app performs no LZMA2 encoding.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "TEMP-0000000-6EAC3E",
+      "source": "xz-utils",
+      "packages": [
+        "liblzma5"
+      ],
+      "version": "5.8.1-1+deb13u2",
+      "architecture": "amd64",
+      "severity": "UNKNOWN",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/TEMP-0000000-6EAC3E",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "The amd64 image includes liblzma. No app path processes XZ data or selects the x86 filter.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    },
+    {
+      "advisory": "TEMP-0000000-BA0480",
+      "source": "xz-utils",
+      "packages": [
+        "liblzma5"
+      ],
+      "version": "5.8.1-1+deb13u2",
+      "architecture": "amd64",
+      "severity": "UNKNOWN",
+      "decision": "risk_acceptance",
+      "state": "approved",
+      "reviewed_on": "2026-12-09",
+      "expires_on": "2027-01-08",
+      "reviewed_by": "Codex capstone assessment",
+      "evidence": [
+        "https://security-tracker.debian.org/tracker/TEMP-0000000-BA0480",
+        "https://github.com/sfcorey/devops-capstone/actions/runs/48390000108"
+      ],
+      "justification": "liblzma is installed. No app path uses the threaded encoder.",
+      "remediation_trigger": "Apply a Debian fix as soon as available. Re-review before any change to application inputs, dependencies, protocols, or exposure.",
+      "approval": {
+        "approved_by": "DevOps Capstone project owner",
+        "approved_on": "2026-12-09",
+        "authority": "project_owner",
+        "scope": "disposable-demo",
+        "reference": "docs/vulnerability-management.md#project-owner-approval"
+      }
+    }
+  ]
+}

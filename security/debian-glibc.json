@@ -1,0 +1,14 @@
+{
+  "base_version": "2.41-12+deb13u5",
+  "version": "2.41-12+deb13u6",
+  "sha256": {
+    "amd64": {
+      "libc6": "e9bb3497fa0def62266ef6300d07ce830ef52d52922352723417d3719ef87f0e",
+      "libc-bin": "dd40c7d860e114b554160c0c2834b91dd2d8f01d0ed20c7c429621aee15dd3b0"
+    },
+    "arm64": {
+      "libc6": "ebcfd639bfc151e63d4826ea573aebc2a1cda2e0558b544fe712ea0fbd58ac30",
+      "libc-bin": "4974b72a1dbe563e3331c9072a670707773bd4c416cb06d3aad7c1962703e468"
+    }
+  }
+}

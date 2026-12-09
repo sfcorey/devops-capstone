@@ -1,3 +1,5 @@
+FROM gcr.io/distroless/python3-debian13:nonroot@sha256:a776eb5b6be753e3b29c1c45ddb7c4f1c1f813c35089f9598686d2b3b2e984ec AS distroless
+
 FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS builder
 
 WORKDIR /build
@@ -5,7 +7,12 @@ COPY requirements.lock .
 RUN python -m pip install --no-cache-dir --no-compile --ignore-installed --only-binary=:all: \
     --require-hashes --prefix /opt/build-deps -r requirements.lock
 
-FROM gcr.io/distroless/python3-debian13:nonroot@sha256:a776eb5b6be753e3b29c1c45ddb7c4f1c1f813c35089f9598686d2b3b2e984ec
+COPY security/debian-glibc.json security/assemble-glibc.py ./
+RUN --mount=from=distroless,target=/base,ro \
+    python assemble-glibc.py debian-glibc.json /base /glibc-root
+
+FROM distroless
+COPY --from=builder /glibc-root/ /
 
 WORKDIR /app
 ENV PYTHONPATH=/opt/python \

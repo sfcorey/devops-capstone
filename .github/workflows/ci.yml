@@ -6,46 +6,237 @@ on:
   pull_request:
     branches: [main]
 
-permissions:
-  contents: read
-  packages: write
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      image-id: ${{ steps.build.outputs.image-id }}
+      image-artifact: ${{ steps.image-artifact.outputs.artifact-id }}
+    env:
+      CI_IMAGE: capstone-ci:${{ github.sha }}
+      SMOKE_CONTAINER: capstone-smoke-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for image inputs
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            if git diff --no-renames --quiet "$BASE_SHA" HEAD -- \
+              Dockerfile .dockerignore requirements.txt app.py gunicorn_metrics.py test_app.py .github/; then
+              echo 'image=false' >> "$GITHUB_OUTPUT"
+              echo 'Image build skipped. No application, container, or CI inputs changed.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            else
+              diff_status=$?
+              [[ "$diff_status" == 1 ]] || exit "$diff_status"
+            fi
+          else
+            echo 'Event base commit unavailable. Running full image validation.'
+          fi
+          echo 'image=true' >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.13'
-          cache: 'pip'
+          cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        timeout-minutes: 5
+        run: python -m pip install -r requirements.txt
 
       - name: Run application tests
+        timeout-minutes: 3
         run: python -m unittest discover -v
 
-      - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and publish Docker image
-        if: github.event_name == 'push'
+      - name: Run Bandit
+        timeout-minutes: 5
         run: |
-          IMAGE=ghcr.io/${{ github.repository }}
-          IMAGE=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
-          docker build -t "$IMAGE:${{ github.sha }}" .
-          docker push "$IMAGE:${{ github.sha }}"
+          mkdir -p "$RUNNER_TEMP/security-reports"
+          python -m pip install 'bandit==1.9.4' 2>&1 | tee "$RUNNER_TEMP/security-reports/bandit-install.log"
+          python -m bandit --ignore-nosec --exit-zero --format json \
+            --output "$RUNNER_TEMP/security-reports/bandit.json" app.py gunicorn_metrics.py \
+            2>&1 | tee "$RUNNER_TEMP/security-reports/bandit.log"
 
-      - name: Build Docker image for pull request
-        if: github.event_name == 'pull_request'
-        run: docker build -t devops-capstone:pr-test .
+      - name: Build Docker image
+        id: build
+        if: steps.changes.outputs.image == 'true'
+        timeout-minutes: 8
+        run: |
+          docker build --tag "$CI_IMAGE" .
+          image_id="$(docker image inspect --format '{{.Id}}' "$CI_IMAGE")"
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "image-id=$image_id" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test the container
+        if: steps.build.outcome == 'success'
+        timeout-minutes: 3
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.image-id }}
+        run: |
+          cleanup() {
+            timeout 10s docker logs "$SMOKE_CONTAINER" > "$RUNNER_TEMP/security-reports/container.log" 2>&1 || true
+            timeout 10s docker rm --force "$SMOKE_CONTAINER" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          docker run --detach --name "$SMOKE_CONTAINER" --network none "$IMAGE_ID"
+          timeout --kill-after=5s 75s docker exec -i "$SMOKE_CONTAINER" python - \
+            < .github/scripts/smoke.py 2>&1 | tee "$RUNNER_TEMP/security-reports/smoke.log"
+
+      - name: Ensure smoke container is removed
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        timeout-minutes: 1
+        run: |
+          if docker container inspect "$SMOKE_CONTAINER" >/dev/null 2>&1; then
+            timeout --kill-after=5s 15s docker rm --force "$SMOKE_CONTAINER"
+          fi
+
+      - name: Install verified Trivy release
+        id: trivy
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 3
+        env:
+          TRIVY_VERSION: '0.74.0'
+          TRIVY_SHA256: 2ae6fe3ee734b7fdf11335663e18c75ea12dccc76062f09f164a3b0f8be4371a
+        run: |
+          archive="$RUNNER_TEMP/trivy.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+            "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            --output "$archive"
+          printf '%s  %s\n' "$TRIVY_SHA256" "$archive" | sha256sum --check --strict
+          printf '{}\n' > "$RUNNER_TEMP/trivy.yaml"
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/trivy-bin" trivy
+          "$RUNNER_TEMP/trivy-bin/trivy" --version
+
+      - name: Scan image vulnerabilities
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        timeout-minutes: 6
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.image-id }}
+        run: |
+          [[ "$(docker image inspect --format '{{.Id}}' "$CI_IMAGE")" == "$IMAGE_ID" ]]
+          "$RUNNER_TEMP/trivy-bin/trivy" --config "$RUNNER_TEMP/trivy.yaml" image --timeout 5m \
+            --image-src docker --scanners vuln --pkg-types os,library --list-all-pkgs \
+            --ignorefile /dev/null --ignore-unfixed=false \
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 0 \
+            --format json --output "$RUNNER_TEMP/security-reports/trivy.json" "$CI_IMAGE" \
+            2>&1 | tee "$RUNNER_TEMP/security-reports/trivy.log"
+
+      - name: Generate CycloneDX SBOM
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.image-id }}
+        run: |
+          [[ "$(docker image inspect --format '{{.Id}}' "$CI_IMAGE")" == "$IMAGE_ID" ]]
+          "$RUNNER_TEMP/trivy-bin/trivy" --config "$RUNNER_TEMP/trivy.yaml" image --timeout 3m \
+            --image-src docker --format cyclonedx \
+            --output "$RUNNER_TEMP/security-reports/sbom.cdx.json" "$CI_IMAGE" \
+            2>&1 | tee "$RUNNER_TEMP/security-reports/sbom.log"
+
+      - name: Retain security reports and SBOM
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: security-reports-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/security-reports/
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Enforce security policy
+        if: ${{ !cancelled() && steps.changes.outcome == 'success' }}
+        env:
+          IMAGE_REQUIRED: ${{ steps.changes.outputs.image }}
+          IMAGE_ID: ${{ steps.build.outputs.image-id }}
+        run: bash .github/scripts/security-gate.sh "$RUNNER_TEMP/security-reports"
+
+      - name: Archive the validated image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.image-id }}
+        run: |
+          [[ "$(docker image inspect --format '{{.Id}}' "$CI_IMAGE")" == "$IMAGE_ID" ]]
+          docker image save --output "$RUNNER_TEMP/validated-image.tar" "$CI_IMAGE"
+
+      - name: Transfer the validated image
+        id: image-artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: validated-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/validated-image.tar
+          retention-days: 3
+          if-no-files-found: error
+
+  publish:
+    needs: test-and-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test-and-build.outputs.image-artifact != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    concurrency:
+      group: ghcr-publish-${{ github.sha }}
+      cancel-in-progress: false
+    env:
+      CI_IMAGE: capstone-ci:${{ github.sha }}
+      IMAGE_ID: ${{ needs.test-and-build.outputs.image-id }}
+
+    steps:
+      - name: Download the validated image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.test-and-build.outputs.image-artifact }}
+          path: ${{ runner.temp }}/validated-image
+
+      - name: Restore and verify the image
+        run: |
+          docker image load --input "$RUNNER_TEMP/validated-image/validated-image.tar"
+          [[ "$IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$(docker image inspect --format '{{.Id}}' "$CI_IMAGE")" == "$IMAGE_ID" ]]
+
+      - name: Publish to GHCR and report the registry digest
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="$image:$GITHUB_SHA"
+
+          # Preserve the SHA tag if a previous run already published it.
+          if existing="$(docker manifest inspect "$tag" 2>&1)"; then
+            echo "::error::Registry tag $tag already exists. Refusing to overwrite it."
+            exit 1
+          elif [[ "$existing" != "no such manifest: $tag" ]]; then
+            printf '%s\n' "$existing" >&2
+            exit 1
+          fi
+
+          docker image tag "$IMAGE_ID" "$tag"
+          docker push "$tag" | tee "$RUNNER_TEMP/push.log"
+          digest="$(sed -nE 's/^.* digest: (sha256:[a-f0-9]{64}) size: [0-9]+$/\1/p' "$RUNNER_TEMP/push.log")"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '### Published image\n\nSHA tag: `%s`\n\nGitOps promotion reference: `%s@%s`\n' \
+            "$tag" "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"

@@ -12,6 +12,7 @@ from prometheus_client.parser import text_string_to_metric_families
 
 from app import app, record_request_metrics, start_request_timer
 from gunicorn_metrics import child_exit
+from start_gunicorn import main as start_gunicorn
 
 
 def metric_samples(text):
@@ -30,6 +31,23 @@ class TestApplication(unittest.TestCase):
 
     def setUp(self):
         self.client = app.test_client()
+
+    def test_launcher_sets_metrics_directory_before_exec(self):
+        def check_exec(executable, arguments):
+            self.assertEqual(os.environ["PROMETHEUS_MULTIPROC_DIR"], "/tmp/prometheus-fresh")
+            self.assertEqual(executable, sys.executable)
+            self.assertEqual(arguments, [sys.executable, "-m", "gunicorn", "--workers", "2", "app:app"])
+
+        with (
+            patch.dict(os.environ, {"PROMETHEUS_MULTIPROC_DIR": "/tmp/old"}),
+            patch.object(sys, "argv", ["start_gunicorn.py", "--workers", "2", "app:app"]),
+            patch("start_gunicorn.tempfile.mkdtemp", return_value="/tmp/prometheus-fresh") as make_dir,
+            patch("start_gunicorn.os.execv", side_effect=check_exec) as replace_process,
+        ):
+            start_gunicorn()
+
+        make_dir.assert_called_once_with(prefix="prometheus-")
+        replace_process.assert_called_once()
 
     def test_home(self):
         response = self.client.get("/")

@@ -2,11 +2,20 @@
 
 These manifests illustrate the Namespace, Deployment, and Service behind the
 application. They target `devops-capstone-example` and use the `web-example`
-workload and selector. For a standalone exercise on a test cluster, apply them
-by applying `examples/kubernetes/namespace.yaml` first, then applying the
-Deployment and Service manifests in that directory. The example uses a published image
-digest and a ClusterIP service. It has no ALB, ServiceMonitor, or Argo CD
-Application. Remove the example namespace when you finish the exercise.
+workload and selector. From the repository root with your context set to a
+test cluster, create the namespace before applying the workload and Service.
 
-The EKS demo deployment is managed through the chart under
-`helm/devops-capstone-web/`.
+```bash
+kubectl apply -f examples/kubernetes/namespace.yaml
+kubectl apply -f examples/kubernetes/deployment.yaml -f examples/kubernetes/service.yaml
+```
+
+The example pins a historical GHCR digest that predates the currently
+promoted Debian Distroless image. The current image's scan and disposition
+evidence applies to the reviewed GitOps digest. The workflow does not smoke-test
+this historical example image. The example uses a ClusterIP
+Service and has no ALB, ServiceMonitor or Argo CD Application. Remove
+`devops-capstone-example` from the test cluster when the exercise is complete.
+
+The [Helm chart](../../helm/devops-capstone-web/) manages the current EKS demo
+workload through Argo CD.

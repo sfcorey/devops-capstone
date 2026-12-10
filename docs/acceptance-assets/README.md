@@ -1,13 +1,9 @@
 # December 10 acceptance screenshots
 
-Add the supplied, redacted captures here using these filenames. Both
-captures are pending.
+These captures show the Grafana dashboard and Prometheus target status
+during the December 10 live run. [Visual acceptance evidence](../acceptance.md#visual-acceptance-evidence)
 
 | File | Evidence |
 |---|---|
-| `2026-12-10-grafana-dashboard.png` | Six application panels, including the request split across both replicas |
-| `2026-12-10-prometheus-targets.png` | Both application scrape targets UP and their scrape durations |
-
-Redact AWS account IDs, personal information, administrator IP addresses,
-temporary public endpoints and sensitive infrastructure identifiers before
-adding the captures. [Acceptance record](../acceptance.md)
+| [Grafana dashboard](2026-12-10-grafana-dashboard.webp) | Six application panels, including the request split across both replicas |
+| [Prometheus targets](2026-12-10-prometheus-targets.webp) | Both application scrape targets UP and their scrape durations |

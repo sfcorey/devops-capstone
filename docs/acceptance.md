@@ -36,8 +36,15 @@ application latency was approximately 0.09 ms. Estimated P95 was
 approximately 4.75 ms, with precision limited by histogram bucket
 resolution. These observations support functional acceptance only.
 
-The [screenshot directory](acceptance-assets/) reserves paths for the Grafana
-dashboard and Prometheus targets captures.
+### Visual acceptance evidence
+
+![Grafana dashboard with six application panels](acceptance-assets/2026-12-10-grafana-dashboard.webp)
+
+*Grafana recorded 114 requests across two replicas, with zero observed HTTP 5xx responses.*
+
+![Prometheus application scrape targets both UP](acceptance-assets/2026-12-10-prometheus-targets.webp)
+
+*Prometheus reported both application targets UP, with 2 ms and 3 ms scrape durations.*
 
 ## Teardown
 

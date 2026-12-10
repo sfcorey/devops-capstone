@@ -102,4 +102,8 @@ Publication requires the redacted Gitleaks scan to pass. Production use would al
 
 ## Live acceptance evidence
 
-Phase 22 live acceptance remains pending for the portability and automated recovery changes. [Evidence checklist](docs/operations.md#phase-22-live-acceptance)
+The December 10, 2026 live run passed backend reconfiguration, EKS deployment,
+digest verification, monitoring and automated teardown. Both replicas ran the
+approved image. Teardown left no managed resources in the infrastructure state,
+and both automated AWS inventories were empty. All four bootstrap resources
+were retained. [Acceptance record](docs/acceptance.md)

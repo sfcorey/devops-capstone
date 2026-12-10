@@ -199,8 +199,9 @@ an empty Terraform output are insufficient. If results are ambiguous,
 permission is denied, or an unexpected resource is present, restore access
 or investigate before retrying. Avoid running build and destroy concurrently.
 
-Mocked tests cover this path. The earlier recovery was manual, and live
-acceptance of automated recovery remains pending for Phase 22.
+Mocked tests cover this path. The earlier interrupted-build recovery was
+manual. The [live acceptance run](acceptance.md) exercised normal teardown
+after a successful build.
 
 ### Ownership checks and independent AWS verification
 
@@ -249,4 +250,8 @@ Two AZs support multi-AZ ALB placement and allow workers to use separate failure
 
 ## Phase 22 live acceptance
 
-Record the date in UTC, source revision and deployed image digest, Argo CD and endpoint results, scrape target and dashboard evidence, teardown outcome, and the two AWS inventory checks. Redact credentials and environment-specific identifiers from shared evidence.
+The [December 10 acceptance record](acceptance.md) captures deployment,
+observability and teardown checks. For subsequent runs, record the date,
+source revision, image digest, Argo CD and endpoint results, monitoring
+evidence, and both AWS inventory results. Redact credentials and
+environment-specific identifiers before sharing evidence.

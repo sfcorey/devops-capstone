@@ -203,6 +203,55 @@ inventory_ingress() {
   inventory_elb "|$vpc|" '' "$vpc"
 }
 
+# The recovery path treats any unmanaged VPC compute or ingress as ambiguous,
+# even without controller tags. Only the EKS control-plane and default groups
+# and network interfaces created by EKS or Terraform's NAT gateways are expected.
+inventory_interrupted_cluster() {
+  local vpc=$1 details arn live_vpc mode bootstrap group auto remote_nodes remote_pods
+  details="$(aws_cleanup_check eks describe-cluster --name "$cluster_name" --query \
+    'cluster.[arn,resourcesVpcConfig.vpcId,accessConfig.authenticationMode,accessConfig.bootstrapClusterCreatorAdminPermissions,resourcesVpcConfig.clusterSecurityGroupId,computeConfig.enabled,length((remoteNetworkConfig.remoteNodeNetworks || `[]`)),length((remoteNetworkConfig.remotePodNetworks || `[]`))]' \
+    --output text)" || return 1
+  IFS=$'\t' read -r arn live_vpc mode bootstrap group auto remote_nodes remote_pods <<< "${details%$'\r'}"
+  [[ "$arn" == "$kube_context" && "$live_vpc" == "$vpc" && "$mode" == API &&
+     ( "$bootstrap" == False || "$bootstrap" == None ) &&
+     "$group" =~ ^sg-[0-9a-f]+$ && ( "$auto" == False || "$auto" == None ) &&
+     "$remote_nodes" == 0 && "$remote_pods" == 0 ]] ||
+    { inventory_error 'EKS does not match an isolated control plane.'; return 1; }
+
+  aws_rows eks list-access-entries accessEntries accessEntries eks --cluster-name "$cluster_name" || return 1
+  aws_rows eks list-nodegroups nodegroups nodegroups eks --cluster-name "$cluster_name" || return 1
+  aws_rows eks list-fargate-profiles fargateProfileNames fargateProfileNames eks --cluster-name "$cluster_name" || return 1
+  aws_rows ec2 describe-instances Reservations \
+    'map(&InstanceId, Reservations[].Instances[])' ec2 \
+    --filters "Name=vpc-id,Values=$vpc" \
+    'Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped' || return 1
+  aws_rows elbv2 describe-load-balancers LoadBalancers \
+    "map(&LoadBalancerArn, LoadBalancers[?VpcId=='$vpc'])" elb || return 1
+  aws_rows elbv2 describe-target-groups TargetGroups \
+    "map(&TargetGroupArn, TargetGroups[?VpcId=='$vpc'])" elb || return 1
+  aws_rows elb describe-load-balancers LoadBalancerDescriptions \
+    "map(&LoadBalancerName, LoadBalancerDescriptions[?VPCId=='$vpc'])" elb || return 1
+  aws_rows ec2 describe-security-groups SecurityGroups \
+    "map(&GroupId, SecurityGroups[?GroupName!='default' && GroupId!='$group'])" ec2 \
+    --filters "Name=vpc-id,Values=$vpc" || return 1
+  aws_rows ec2 describe-network-interfaces NetworkInterfaces \
+    "map(&NetworkInterfaceId, NetworkInterfaces[?!(RequesterManaged && (Description=='Amazon EKS $cluster_name' || InterfaceType=='nat_gateway'))])" ec2 \
+    --filters "Name=vpc-id,Values=$vpc" || return 1
+  # Detached Kubernetes volumes may lack a VPC ID or cluster name. Treat
+  # ambiguous Kubernetes volume tags in the region as a recovery blocker.
+  aws_rows ec2 describe-volumes Volumes \
+    "map(&VolumeId, Volumes[?Tags[?Key=='CSIVolumeName' || Key=='kubernetes.io/created-for/pv/name' || Key=='ebs.csi.aws.com/cluster' || Key=='kubernetes.io/cluster/$cluster_name']])" ec2
+}
+
+verify_interrupted_cluster() {
+  local inventory_deadline=$((SECONDS + 120)) remaining
+  remaining="$(inventory_interrupted_cluster "$1")" || return 1
+  [[ -z "$remaining" ]] || { inventory_error "Potential Kubernetes resources remain: $remaining"; return 1; }
+  sleep 5
+  remaining="$(inventory_interrupted_cluster "$1")" || return 1
+  [[ -z "$remaining" ]] || { inventory_error "Potential Kubernetes resources remain: $remaining"; return 1; }
+}
+
 print_inventory_ids() {
   local pattern=$1 rows=$2 id
   local -A seen=()

@@ -1,11 +1,16 @@
 data "aws_caller_identity" "current" {}
 
 resource "aws_s3_bucket" "terraform_state" {
-  bucket        = "devops-capstone-terraform-state-${data.aws_caller_identity.current.account_id}"
+  bucket        = var.state_bucket
   force_destroy = false
 
   lifecycle {
     prevent_destroy = true
+
+    precondition {
+      condition     = data.aws_caller_identity.current.account_id == var.aws_account_id
+      error_message = "The bootstrap bucket must be managed by the configured AWS account."
+    }
   }
 }
 

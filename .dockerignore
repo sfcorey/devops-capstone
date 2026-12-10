@@ -1,8 +1,9 @@
-.git/
-.venv/
-__pycache__/
-*.pyc
-.env
-.env.*
-.gitignore
-Dockerfile
+**
+!requirements.lock
+!app.py
+!gunicorn_metrics.py
+!start_gunicorn.py
+!security/
+security/*
+!security/debian-glibc.json
+!security/assemble-glibc.py

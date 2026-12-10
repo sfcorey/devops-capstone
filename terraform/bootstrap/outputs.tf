@@ -5,5 +5,5 @@ output "bucket_name" {
 
 output "bucket_region" {
   description = "AWS region of the Terraform state bucket."
-  value       = local.region
+  value       = data.aws_region.current.region
 }

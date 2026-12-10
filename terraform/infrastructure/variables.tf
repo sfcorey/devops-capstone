@@ -8,6 +8,14 @@ locals {
   ]
 }
 
+variable "aws_account_id" {
+  type = string
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.aws_account_id)) && var.aws_account_id != "000000000000"
+    error_message = "Supply the expected AWS account ID."
+  }
+}
+
 variable "eks_admin_public_cidr" {
   description = "Administrator's public IPv4 CIDR for the EKS API endpoint, typically a single IP with a /32 prefix."
   type        = string

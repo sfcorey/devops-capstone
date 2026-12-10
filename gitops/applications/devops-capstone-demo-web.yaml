@@ -10,8 +10,8 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/sfcorey/devops-capstone.git
-    targetRevision: main
+    repoURL: "${gitops_repository}"
+    targetRevision: "${gitops_revision}"
     path: helm/${chart}
     helm:
       releaseName: ${application}

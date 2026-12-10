@@ -1,23 +1,74 @@
 # Demo operations
 
-The supported target is a short-lived EKS deployment in the configured AWS account and `us-east-1`. Run the cloud procedures from the repository root in Bash or Windows Git Bash.
+The supported target is a short-lived EKS deployment in the commercial AWS
+partition, with its state bucket in the same account and region. Run commands
+from the repository root in Bash or Windows Git Bash.
 
-## Prerequisites and state
+## Operator configuration and authentication
 
-- Install AWS CLI v2, Terraform with S3 lockfile support, `kubectl` compatible with the configured EKS version, Helm and `curl`. The scripts use standard Bash utilities and do not require Python.
-- Authenticate an IAM Identity Center profile named `capstone`. The operator needs access to both S3 state keys and lock objects, AWS provisioning and inventory APIs, and the EKS API. The scripts verify the caller account using the bootstrap backend bucket name. Consult the [S3 backend permissions](https://developer.hashicorp.com/terraform/language/backend/s3#permissions-required) for state and lock access.
-- Build and destroy resolve a unique IAM Identity Center `AdministratorAccess` role by default and discover the caller's public IPv4 address as a `/32`. Set `TF_VAR_eks_admin_role_arn` to select the full IAM role ARN including its Identity Center path, or `TF_VAR_eks_admin_public_cidr` to supply an approved public IPv4 CIDR. Kubernetes API calls require working access from the allowlisted network.
+Install AWS CLI v2, Terraform with S3 lockfile and backend account allowlist
+support, Git, Helm, curl and a kubectl version compatible with the cluster. Copy the
+[configuration example](../deployment.local.conf.example) to the ignored
+`deployment.local.conf` and replace its placeholders. Supply literal,
+unquoted values for the following fields.
+
+| Setting | Value |
+|---|---|
+| aws_account_id | Expected 12-digit AWS account |
+| aws_profile | Authenticated IAM Identity Center profile |
+| aws_region | Region for infrastructure and the state bucket |
+| state_bucket | Existing or intended S3 backend bucket name |
+| gitops_repository | HTTPS GitHub URL for the checkout's origin |
+| gitops_revision | Git branch, tag or commit to reconcile |
+
+The lifecycle checks the caller account with STS and the bucket owner with
+S3 HeadBucket. The AWS providers enforce an account allowlist. The generated
+backend configuration applies the same allowlist to both S3 backends. The
+operator needs state and lock access, bucket listing for HeadBucket, and
+permissions to provision and inventory AWS resources. The EKS API must be
+reachable from the administrator network. By default, the scripts discover
+one IAM Identity Center `AdministratorAccess` role and use the caller?s public
+IPv4 address as a `/32`. Override discovery with `TF_VAR_eks_admin_role_arn` or
+`TF_VAR_eks_admin_public_cidr`. Keep credentials outside Git.
+[State and lock permissions](https://developer.hashicorp.com/terraform/language/backend/s3#permissions-required)
+
+Load the operator settings before running the manual commands below. Set
+`CAPSTONE_DEPLOYMENT_CONFIG` to use a different local configuration file.
 
 ```bash
-aws sso login --profile capstone
-aws sts get-caller-identity --profile capstone --region us-east-1
+repo_root="$PWD"
+source scripts/lib/lifecycle.sh
+load_operator_config
+aws sso login --profile "$AWS_PROFILE"
+verify_aws_account
 ```
 
-**Existing account.** Use the configured bucket and state keys. The lifecycle scripts initialize the infrastructure backend. To inspect an existing backend configuration from the corresponding root, use `terraform -chdir=terraform/infrastructure init` or `terraform -chdir=terraform/bootstrap init`. Initialize the bootstrap root separately when working on the state bucket.
+## Backend initialization
 
-**Fresh account or fork.** This is a configuration port. Review both `backend.tf` files, provider/profile/region settings, the lifecycle account-name check and IAM role assumptions. Align the GitOps repository and revision, the Helm image repository, and the vulnerability policy's exact repository and digest mapping. Ensure EKS workers can pull the published package. A new digest or changed review scope requires fresh evidence and policy review. [Bootstrap root](../terraform/bootstrap/) · [Infrastructure root](../terraform/infrastructure/) · [GitOps template](../gitops/applications/devops-capstone-demo-web.yaml) · [Image promotion policy](vulnerability-management.md#scan-triggers-and-promotion)
+The S3 backend keys are `bootstrap/terraform.tfstate` and
+`infrastructure/terraform.tfstate`. Both roots retain native S3 lockfiles.
+The lifecycle generates a temporary partial backend file before initializing
+the infrastructure root. The file contains the bucket, region, profile and
+allowed account. Keep the same settings for build and destroy.
 
-For a new account using the same region and bucket naming convention, first configure the backend files to point to the new account's bucket. In a temporary staging directory, initialize bootstrap with local state, review and apply the bucket plan, then add the S3 backend and migrate the local state. Use this sequence only for the first creation of that bucket.
+**Existing account.** Enter the existing bucket, profile, region and account
+in the local configuration. Verify ownership, then explicitly reinitialize the
+local backend metadata against those same values.
+
+```bash
+verify_state_bucket
+write_backend_config "$repo_root/deployment.tfbackend"
+terraform -chdir=terraform/bootstrap init -reconfigure -input=false -backend-config=../../deployment.tfbackend
+terraform -chdir=terraform/infrastructure init -reconfigure -input=false -backend-config=../../deployment.tfbackend
+```
+
+Confirm the configured bucket and both keys match the existing remote state
+before running `init -reconfigure`. Review any backend target change separately.
+The generated `deployment.tfbackend` file is ignored.
+
+**First deployment in a fresh account.** Create the state bucket from a
+staged bootstrap root using local state. Review the plan before applying it,
+then verify bucket ownership before migrating bootstrap state to S3.
 
 ```bash
 bootstrap_dir="$(mktemp -d)"
@@ -25,13 +76,24 @@ cp terraform/bootstrap/{main.tf,outputs.tf,providers.tf,.terraform.lock.hcl} "$b
 terraform -chdir="$bootstrap_dir" init
 terraform -chdir="$bootstrap_dir" plan -out=bootstrap.tfplan
 terraform -chdir="$bootstrap_dir" apply bootstrap.tfplan
+verify_state_bucket
+write_backend_config "$repo_root/deployment.tfbackend"
 cp terraform/bootstrap/backend.tf "$bootstrap_dir/"
-terraform -chdir="$bootstrap_dir" init -migrate-state
-terraform -chdir=terraform/bootstrap init
+terraform -chdir="$bootstrap_dir" init -migrate-state -backend-config="$repo_root/deployment.tfbackend"
+terraform -chdir=terraform/bootstrap init -input=false -backend-config=../../deployment.tfbackend
 terraform -chdir=terraform/bootstrap state list
 ```
 
-Confirm the remote bootstrap state contains the bucket resources before retiring the sensitive staging directory, local state backups and saved plan. Initialize the infrastructure root after the bucket is ready. The state keys are `bootstrap/terraform.tfstate` and `infrastructure/terraform.tfstate`.
+Confirm the remote bootstrap state contains the bucket resources before
+retiring the staging directory, plan and local backups. Run build to
+initialize the disposable infrastructure state in the new bucket.
+
+**Fork setup.** Set the GitOps repository to the fork. Build checks this
+setting against `origin` before provisioning. CI derives the GHCR package from
+the fork?s GitHub repository. Before provisioning, set the chart?s image
+repository and digest to the fork?s [reviewed artifact](vulnerability-management.md#scan-triggers-and-promotion).
+Configure read-only access for private Git or GHCR sources outside Git.
+If the release branch changes, align the CI triggers with the GitOps target.
 
 ## Identity and ownership
 
@@ -52,7 +114,11 @@ Terraform `moved` blocks retain address history from the naming refactor. Review
 bash scripts/build.sh
 ```
 
-Inspect the saved plan, then type `yes` to apply it. Build updates kubeconfig with the cluster ARN as the context alias. It waits for managed workers, the controller, monitoring CRDs and workloads, and Argo CD. It renders the Application template locally, then Argo CD fetches the chart from the configured Git revision. Build finishes after the Application reports `Synced` and `Healthy` and the printed public ALB URL returns HTTP 200 on `/`, `/health` and `/version`.
+Review the saved plan and type `yes` to apply it. Build uses the cluster
+ARN as the kubeconfig context alias. It waits for the workers and platform
+releases before registering the Application. Success requires Argo CD
+`Synced` and `Healthy` status and HTTP 200 on `/`, `/health` and `/version`
+through the public ALB.
 
 For an offline chart render with Helm installed, supply the same release, namespace and identity values as the Application.
 
@@ -81,12 +147,16 @@ kubectl --context "$context" -n monitoring port-forward svc/monitoring-kube-prom
 kubectl --context "$context" -n monitoring port-forward svc/monitoring-grafana 3000:80
 ```
 
-Open Prometheus at `http://localhost:9090` and query `up{namespace="devops-capstone-demo",job="web"}`. Check that each expected target is up. Generate requests to `/` or `/version`, wait for scrapes and open **DevOps Capstone Demo Web Overview** at `http://localhost:3000`. The dashboard shows traffic, error rate, scrape health and latency. Health probes and scrapes are excluded from application metrics. Build verifies monitoring workload readiness. Target discovery and populated panels require these additional checks.
+Query `up{namespace="devops-capstone-demo",job="web"}` at
+`http://localhost:9090` and confirm each expected target is up. Send
+requests to `/` or `/version`, then check traffic, errors, scrape health and
+latency in **DevOps Capstone Demo Web Overview** at `http://localhost:3000`.
+Health probes and scrapes are excluded from request metrics.
 
 ## Promote or roll back an image
 
 1. Identify the successful publication run and its source commit. Record the GHCR repository and manifest digest from the job summary. Review the smoke test, Trivy report, SBOM and policy decision.
-2. Follow the [digest authorization procedure](vulnerability-management.md#scan-triggers-and-promotion) and update `image.digest` in the [chart values](../helm/devops-capstone-web/values.yaml). Review the promotion change before it reaches `main`. Argo CD reconciles `main` independently of CI job status.
+2. Follow the [digest authorization procedure](vulnerability-management.md#scan-triggers-and-promotion) and update `image.digest` in the [chart values](../helm/devops-capstone-web/values.yaml). Review the promotion change before it reaches the configured GitOps revision. Argo CD reconciles that revision independently of CI job status.
 3. Verify Argo CD sync and health, rollout status, the new digest on the Deployment and running pods, public endpoints and scrape targets.
 
 For rollback, verify the prior digest is still available and review its original evidence, current fix availability, disposition expiry and compatibility with current deployment settings. Restore the explicit digest through Git with any required policy review or authorization. Argo CD self-healing reconciles direct cluster edits back to the Git setting.
@@ -97,9 +167,40 @@ For rollback, verify the prior digest is still available and review its original
 bash scripts/destroy.sh
 ```
 
-Review the saved destroy plan, then type `yes`. The script checks the account, cluster, VPC and Terraform identities. Using a temporary kubeconfig, it confirms Application ownership and cascade-deletes the workload, checking matching labels before any fallback deletes. It gives the controller time to remove ingress resources before uninstalling the platform releases and applying the plan. It then requires zero managed Terraform addresses and two consecutive empty AWS inventories. On success it removes the demo context and any unshared matching cluster or user entries from kubeconfig.
+Review the saved destroy plan and type `yes`. The script checks the AWS
+account and matches the cluster and VPC against Terraform state. It uses a
+temporary kubeconfig to verify and cascade-delete the Application. Fallback
+deletion requires matching ownership labels. The ingress controller stays
+up until its AWS resources clear. The script then uninstalls the platform
+releases, applies the saved plan and checks for zero managed state addresses
+and two consecutive empty AWS inventories. On success it removes the demo
+kubeconfig context and any matching unshared cluster or user entries.
 
-If provisioning stops after Terraform applies, inspect the failure and either rerun build after resolving it or use the destroy script. If teardown stops before applying the plan, preserve remaining controllers and investigate expired credentials, API reachability, stale identities, ingress finalizers or remaining AWS resources. After a partial apply, correct the issue and rerun destroy to generate a fresh plan. Missing state, missing ownership tags or multiple matches can require operator investigation using state versions and AWS inventory. An empty-state rerun can still detect scoped leftovers and does not adopt or delete orphaned AWS resources. [Cleanup implementation](../scripts/destroy.sh) · [Mocked failure scenarios](../tests/lifecycle.sh)
+If provisioning stops after Terraform applies, inspect the failure and either rerun build after resolving it or use the destroy script. If teardown stops before applying the plan, preserve remaining controllers and investigate expired credentials, API reachability, stale identities, ingress finalizers or remaining AWS resources. After a partial apply, correct the issue and rerun destroy to generate a fresh plan. Missing state, missing ownership tags or multiple matches can require operator investigation using state versions and AWS inventory. An empty-state rerun can still detect scoped leftovers and does not adopt or delete orphaned AWS resources. [Cleanup implementation](../scripts/destroy.sh) Â· [Mocked failure scenarios](../tests/lifecycle.sh)
+
+### Interrupted control-plane provisioning
+
+If the cluster is tracked and Kubernetes access fails, destroy attempts
+Terraform-only recovery for an isolated, incomplete control plane. The
+cluster and VPC must match both AWS and Terraform state, including a
+state lookup by VPC ID when outputs were never recorded. Terraform state
+must show that bootstrap creator administration was disabled and contain
+no EKS access entry, access policy association, managed node group or Fargate profile.
+
+The recovery path requires two complete, empty AWS inventories, five seconds
+apart. It checks API-only EKS authentication, live access entries, managed
+node groups, Fargate profiles, Auto Mode and remote node or pod networks.
+It also checks VPC compute, all VPC load balancer types and target groups,
+unexpected security groups and network interfaces, and identifiable or
+ambiguous Kubernetes EBS volumes. Expected EKS control-plane and
+Terraform NAT networking can remain. Successful AWS API responses provide
+the evidence for recovery. A Kubernetes authentication failure alone and
+an empty Terraform output are insufficient. If results are ambiguous,
+permission is denied, or an unexpected resource is present, restore access
+or investigate before retrying. Avoid running build and destroy concurrently.
+
+Mocked tests cover this path. The earlier recovery was manual, and live
+acceptance of automated recovery remains pending for Phase 22.
 
 ### Ownership checks and independent AWS verification
 
@@ -111,7 +212,7 @@ The final script inventory checks the configured account and region for VPCs, EK
 For a separate read-only check, first confirm the account and record the VPC ID before teardown. Use the following after destruction. AWS CLI pagination is enabled by default. Review rows against the ownership rules above. The project-only filter intentionally includes legacy candidates and resources with other environment tags.
 
 ```bash
-demo_aws() { aws --profile capstone --region us-east-1 --no-cli-pager "$@"; }
+demo_aws() { aws --profile "$AWS_PROFILE" --region "$AWS_REGION" --no-cli-pager "$@"; }
 demo_aws sts get-caller-identity
 demo_aws ec2 describe-vpcs --filters Name=tag:Project,Values=devops-capstone
 demo_aws ec2 describe-instances --filters Name=tag:Project,Values=devops-capstone \
@@ -142,7 +243,7 @@ Repeat the checks after AWS has converged and save dated, redacted results. An A
 
 The disposable environment comprises the workload, monitoring and GitOps components, EKS, workers and their root disks, networking, the controller-created ingress resources, and deployment IAM. The protected S3 bucket, state keys and history are persistent. The IAM Identity Center setup, Git repository and GHCR images sit outside demo teardown.
 
-Running costs include the EKS control plane, two desired on-demand `t3.medium` nodes with encrypted 20 GiB gp3 roots, two NAT gateways, public IPv4 addresses, the ALB, and traffic-dependent NAT, ALB and transfer charges. S3 retains state versions and incurs storage and request charges. Prometheus and Grafana share worker capacity. Prometheus uses ephemeral storage with 24-hour and 1 GB retention limits, and Grafana persistence is disabled. [EKS pricing](https://aws.amazon.com/eks/pricing/) · [VPC pricing](https://aws.amazon.com/vpc/pricing/) · [ALB pricing](https://aws.amazon.com/elasticloadbalancing/pricing/)
+Running costs include the EKS control plane, two desired on-demand `t3.medium` nodes with encrypted 20 GiB gp3 roots, two NAT gateways, public IPv4 addresses, the ALB, and traffic-dependent NAT, ALB and transfer charges. S3 retains state versions and incurs storage and request charges. Prometheus and Grafana share worker capacity. Prometheus uses ephemeral storage with 24-hour and 1 GB retention limits, and Grafana persistence is disabled. [EKS pricing](https://aws.amazon.com/eks/pricing/) Â· [VPC pricing](https://aws.amazon.com/vpc/pricing/) Â· [ALB pricing](https://aws.amazon.com/elasticloadbalancing/pricing/)
 
 Two AZs support multi-AZ ALB placement and allow workers to use separate failure domains. Private workers avoid direct public addressing. Each private subnet routes internet egress through its AZ's NAT gateway, reducing cross-AZ dependence and adding a second NAT hourly charge. Two AZs and two replicas do not on their own guarantee workload availability. A local Kubernetes cluster is enough to demonstrate chart rendering and reconciliation. A single NAT gateway can suit a short-lived AWS sandbox that accepts the shared egress dependency. A managed container service can suit a small API whose delivery requirements do not justify a dedicated Kubernetes platform.
 

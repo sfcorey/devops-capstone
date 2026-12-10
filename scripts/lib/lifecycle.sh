@@ -67,12 +67,73 @@ render_application() {
     -e 's/${namespace}/'"$app_namespace"'/g' \
     -e 's/${workload}/'"$workload_name"'/g' \
     -e 's/${chart}/'"$chart_name"'/g' \
+    -e 's|${gitops_repository}|'"$gitops_repository"'|g' \
+    -e 's|${gitops_revision}|'"$gitops_revision"'|g' \
     "$repo_root/gitops/applications/$application_name.yaml")" || return 1
   [[ -n "$manifest" && "$manifest" != *'${'* ]] || return 1
   printf '%s\n' "$manifest"
 }
 
 source "$repo_root/scripts/lib/aws-inventory.sh"
+
+load_operator_config() {
+  local config=${CAPSTONE_DEPLOYMENT_CONFIG:-"$repo_root/deployment.local.conf"}
+  local line key value
+  local -A fields=()
+  [[ -r "$config" ]] || fail 'Create deployment.local.conf from deployment.local.conf.example.'
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line=${line%$'\r'}
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    [[ "$line" =~ ^([a-z_]+)=([A-Za-z0-9._:/-]+)$ ]] ||
+      fail 'Invalid operator configuration. Use literal key=value lines.'
+    key=${BASH_REMATCH[1]}
+    value=${BASH_REMATCH[2]}
+    case "$key" in
+      aws_account_id|aws_profile|aws_region|state_bucket|gitops_repository|gitops_revision) ;;
+      *) fail 'Unknown operator configuration key.' ;;
+    esac
+    [[ ! -v "fields[$key]" ]] || fail "Duplicate operator configuration key: $key."
+    fields[$key]=$value
+  done < "$config"
+  (( ${#fields[@]} == 6 )) || fail 'Incomplete operator configuration.'
+
+  expected_account_id=${fields[aws_account_id]}
+  state_bucket=${fields[state_bucket]}
+  gitops_repository=${fields[gitops_repository]}
+  gitops_revision=${fields[gitops_revision]}
+  [[ "$expected_account_id" =~ ^[0-9]{12}$ && "$expected_account_id" != 000000000000 ]] ||
+    fail 'Set the expected 12-digit AWS account in the operator configuration.'
+  [[ "${fields[aws_profile]}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ &&
+     "${fields[aws_region]}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ||
+    fail 'Invalid AWS profile or region.'
+  [[ "$state_bucket" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ &&
+     "$state_bucket" != your-unique-state-bucket ]] || fail 'Set the S3 state bucket.'
+  [[ "$gitops_repository" =~ ^https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ &&
+     "$gitops_revision" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] ||
+    fail 'Supply a GitHub HTTPS repository and a Git revision.'
+  export AWS_PROFILE="${fields[aws_profile]}" AWS_REGION="${fields[aws_region]}"
+  export AWS_DEFAULT_REGION="$AWS_REGION"
+  export TF_VAR_aws_account_id="$expected_account_id" TF_VAR_state_bucket="$state_bucket"
+}
+
+verify_gitops_origin() {
+  local origin slug
+  origin="$(git -C "$repo_root" remote get-url origin)" || fail 'A GitHub origin is required.'
+  origin=${origin%$'\r'}
+  origin=${origin%/}
+  case "$origin" in
+    https://github.com/*) slug=${origin#https://github.com/} ;;
+    git@github.com:*) slug=${origin#git@github.com:} ;;
+    ssh://git@github.com/*) slug=${origin#ssh://git@github.com/} ;;
+    *) fail 'Git origin must use a GitHub HTTPS or SSH repository URL.' ;;
+  esac
+  origin=${gitops_repository#https://github.com/}
+  [[ "${slug%.git}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail 'Invalid GitHub origin.'
+  slug=${slug%.git}
+  origin=${origin%.git}
+  [[ "${slug,,}" == "${origin,,}" ]] || fail 'Configured GitOps repository does not match Git origin.'
+  git check-ref-format "refs/heads/$gitops_revision" || fail 'Invalid GitOps revision.'
+}
 
 aws_capstone() {
   "$aws_cli" --profile "$AWS_PROFILE" --region "$AWS_REGION" \
@@ -111,31 +172,39 @@ validate_public_cidr() {
   return 0
 }
 
-configure_terraform() {
-  local bootstrap_backend="$repo_root/terraform/bootstrap/backend.tf"
-  local expected_account_id role_pattern roles role public_ip
-  local -a matches=()
-
-  export AWS_PROFILE=capstone AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1
+verify_aws_account() {
   aws_cli=aws
   if command -v aws.exe >/dev/null 2>&1; then
     aws_cli=aws.exe
   fi
   require_commands "$aws_cli"
 
-  expected_account_id="$(sed -nE 's/^[[:space:]]*bucket[[:space:]]*=[[:space:]]*"devops-capstone-terraform-state-([0-9]{12})"[[:space:]]*$/\1/p' "$bootstrap_backend")"
-  [[ "$expected_account_id" =~ ^[0-9]{12}$ ]] ||
-    fail "Could not determine the expected AWS account from $bootstrap_backend."
   account_id="$(aws_capstone sts get-caller-identity --query Account --output text)" ||
     fail "Could not verify the AWS account for profile $AWS_PROFILE."
   account_id=${account_id%$'\r'}
   [[ "$account_id" == "$expected_account_id" ]] ||
     fail "Expected AWS account $expected_account_id, but authenticated to $account_id."
+}
+
+verify_state_bucket() {
+  aws_cleanup_check s3api head-bucket --bucket "$state_bucket" --expected-bucket-owner "$account_id" ||
+    fail 'Could not verify the S3 state bucket and its owner.'
+}
+
+write_backend_config() {
+  printf 'bucket = "%s"\nregion = "%s"\nprofile = "%s"\nallowed_account_ids = ["%s"]\n' \
+    "$state_bucket" "$AWS_REGION" "$AWS_PROFILE" "$expected_account_id" > "$1"
+}
+
+configure_terraform() {
+  local role_pattern roles role public_ip
+  local -a matches=()
+  verify_aws_account
+  verify_state_bucket
 
   role_pattern="^arn:aws:iam::${account_id}:role/aws-reserved/sso[.]amazonaws[.]com/([a-z0-9-]+/)?AWSReservedSSO_AdministratorAccess_[0-9a-fA-F]{16}$"
   if [[ ! -v TF_VAR_eks_admin_role_arn ]]; then
-    # Filter by RoleName to avoid passing an IAM path that Git Bash can convert.
-    # The ARN check below still requires the full IAM Identity Center path.
+    # Query by role name because Git Bash rewrites IAM paths in CLI arguments.
     roles="$(aws_capstone iam list-roles \
       --query "Roles[?starts_with(RoleName, 'AWSReservedSSO_AdministratorAccess_')].Arn" --output text)" ||
       fail 'Could not list IAM Identity Center roles. Check iam:ListRoles access or supply TF_VAR_eks_admin_role_arn.'
@@ -169,10 +238,12 @@ prepare_plan_directory() {
   plan_dir="$(mktemp -d ./.terraform-plan.XXXXXXXX)"
   plan_file="$plan_dir/execution.tfplan"
   temporary_kubeconfig="$plan_dir/kubeconfig"
-  trap 'cd -- "$repo_root/terraform/infrastructure" && rm -f -- "$plan_file" "$temporary_kubeconfig" && rmdir -- "$plan_dir"' EXIT
+  backend_config="$plan_dir/remote.tfbackend"
+  trap 'cd -- "$repo_root/terraform/infrastructure" && rm -f -- "$plan_file" "$temporary_kubeconfig" "$backend_config" && rmdir -- "$plan_dir"' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
+  write_backend_config "$backend_config"
 }
 
 confirm_plan() {
@@ -237,7 +308,7 @@ wait_for_application_http() {
   while (( SECONDS < deadline )); do
     pending=
     for path in / /health /version; do
-      # Capture only the status code and discard the body using Bash redirection.
+      # Preserve the HTTP status on stderr while discarding the response body.
       if ! status="$(curl --disable --silent --connect-timeout 3 --max-time 8 \
         --write-out '%{stderr}%{http_code}' "$url$path" 2>&1 >/dev/null)" ||
         [[ "$status" != 200 ]]; then

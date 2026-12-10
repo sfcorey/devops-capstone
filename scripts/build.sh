@@ -5,14 +5,16 @@ repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 invocation_dir=$PWD
 source "$repo_root/scripts/lib/lifecycle.sh"
 
-require_commands terraform kubectl helm curl sed mktemp rm rmdir sleep
+require_commands git terraform kubectl helm curl sed mktemp rm rmdir sleep
 load_deployment_identity
+load_operator_config
+verify_gitops_origin
 application_manifest="$(render_application)" ||
   fail 'Could not render the Argo CD Application.'
 configure_terraform
 prepare_plan_directory
 
-terraform init -input=false
+terraform init -input=false -backend-config="$backend_config"
 terraform validate
 terraform plan -input=false -out="$plan_file"
 confirm_plan 'Type yes to apply the saved plan: '
@@ -49,7 +51,7 @@ printf 'Waiting for %s Ready nodes in %s.\n' "$desired_nodes" "$node_group"
 deadline=$((SECONDS + 600))
 ready_nodes=0
 while (( SECONDS < deadline )); do
-  # The API and EKS access entry can take time to become usable after apply.
+  # Retry while the EKS API and access entry become usable.
   if ready_conditions="$("${kube[@]}" get nodes -l "$node_selector" \
     -o 'jsonpath={range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}')"; then
     ready_nodes=0
@@ -83,7 +85,7 @@ helm repo add argo https://argoproj.github.io/argo-helm --force-update
 helm upgrade --install "$argo_release" argo/argo-cd --version 10.20.6 \
   --kube-context "$kube_context" --namespace "$argo_namespace" --create-namespace \
   --wait --wait-for-jobs --timeout 10m
-# Allow longer kubectl waits than the per-request timeout used for polling.
+# Wait for CRD registration without the polling client's request timeout.
 kubectl --context "$kube_context" wait --for=condition=Established \
   crd/applications.argoproj.io --timeout=2m
 
@@ -107,7 +109,7 @@ if [[ "${app_status%$'\r'}" != '|Synced|Healthy' ]]; then
   fail "Timed out waiting for Argo CD sync and health (last status: $app_status)."
 fi
 
-printf 'Waiting for the capstone Ingress to receive an ALB hostname.\n'
+printf 'Waiting for the Ingress ALB hostname.\n'
 alb_hostname="$(wait_for_alb_hostname 600)"
 application_url="http://$alb_hostname"
 printf 'Checking HTTP responses at %s.\n' "$application_url"
@@ -116,7 +118,7 @@ wait_for_application_http "$application_url" 300
 printf 'EKS %s (%s, account %s, VPC %s): %s/%s workers Ready.\n' \
   "$cluster_name" "$AWS_REGION" "$account_id" "$vpc_id" "$ready_nodes" "$desired_nodes"
 printf 'AWS Load Balancer Controller chart 3.7.1 and Argo CD chart 10.20.6 are ready.\n'
-printf 'Monitoring chart %s is ready. Run these commands locally in separate terminals:\n' "$monitoring_version"
+printf 'Monitoring chart %s ready. Run each port-forward in a separate terminal.\n' "$monitoring_version"
 printf '  Prometheus: kubectl --context %s -n %s port-forward svc/%s 9090:9090\n' "$kube_context" "$monitoring_namespace" "$prometheus_service"
 printf '  Grafana:    kubectl --context %s -n %s port-forward svc/%s 3000:80\n' "$kube_context" "$monitoring_namespace" "$grafana_service"
 printf 'Application %s: Synced and Healthy. HTTP 200 on /, /health and /version.\n' "$application_name"

@@ -124,10 +124,11 @@ remove_capstone_kubeconfig() {
 
 require_commands terraform kubectl helm sed mktemp rm rmdir sleep
 load_deployment_identity
+load_operator_config
 configure_terraform
 prepare_plan_directory
 
-terraform init -input=false
+terraform init -input=false -backend-config="$backend_config"
 terraform plan -destroy -input=false -out="$plan_file"
 confirm_plan 'Type yes to clean up Kubernetes and apply the saved destruction plan: '
 
@@ -150,10 +151,12 @@ if [[ "${state_json%$'\r'}" != '{}' ]]; then
   state_addresses=${state_addresses//$'\r'/}
 fi
 unset state_json
+vpc_addresses=
 if [[ $'\n'"$state_addresses"$'\n' == *$'\n'aws_vpc.capstone$'\n'* ]]; then
-  state_vpc="$(terraform output -raw vpc_id)" ||
-    fail 'Could not read the tracked VPC ID from Terraform outputs. Terraform destroy was not applied.'
-  [[ -n "$vpc_id" && "$vpc_id" == "${state_vpc%$'\r'}" ]] ||
+  [[ -n "$vpc_id" ]] || fail 'The tracked VPC could not be discovered in AWS.'
+  vpc_addresses="$(terraform state list -id="$vpc_id")" ||
+    fail 'Could not read the tracked VPC identity. Terraform destroy was not applied.'
+  [[ $'\n'"${vpc_addresses//$'\r'/}"$'\n' == *$'\n'aws_vpc.capstone$'\n'* ]] ||
     fail 'Discovered VPC disagrees with Terraform state. Terraform destroy was not applied.'
 fi
 
@@ -172,17 +175,38 @@ else
   fail "Could not verify the EKS cluster $cluster_name. Terraform destroy was not applied."
 fi
 
+kubernetes_cleanup=false
 if [[ "$cluster_exists" == true ]]; then
-  [[ "$vpc_id" == "$cluster_vpc" ]] ||
+  [[ "$vpc_id" == "$cluster_vpc" && -n "${vpc_addresses:-}" ]] ||
     fail 'The EKS cluster VPC does not match the capstone VPC. Terraform destroy was not applied.'
   # Use an isolated kubeconfig so teardown cannot switch the user's active context.
   kube=(kubectl --kubeconfig "$temporary_kubeconfig" --context "$kube_context" --request-timeout=15s)
-  aws_capstone eks update-kubeconfig --name "$cluster_name" --alias "$kube_context" \
-    --kubeconfig "$temporary_kubeconfig" &&
-    "${kube[@]}" get namespace "$argo_namespace" --ignore-not-found -o name >/dev/null ||
-    fail "Kubernetes access to $cluster_name is unavailable. Terraform destroy was not applied."
-  printf 'Removing the Argo CD Application, its Ingress and its managed workloads.\n'
-  cleanup_application
+  if aws_capstone eks update-kubeconfig --name "$cluster_name" --alias "$kube_context" \
+      --kubeconfig "$temporary_kubeconfig" &&
+      "${kube[@]}" get namespace "$argo_namespace" --ignore-not-found -o name >/dev/null; then
+    kubernetes_cleanup=true
+    printf 'Removing the Argo CD Application, its Ingress and its managed workloads.\n'
+    cleanup_application
+  else
+    prerequisites='^aws_eks_(access_entry|access_policy_association|node_group|fargate_profile)(\.|$)'
+    while IFS= read -r address; do
+      [[ ! "$address" =~ $prerequisites ]] ||
+        fail 'Kubernetes access is required for a cluster with tracked access or compute. Terraform destroy was not applied.'
+    done <<< "$state_addresses"
+    cluster_state="$(terraform state show -no-color aws_eks_cluster.capstone)" ||
+      fail 'Could not verify the recorded EKS bootstrap settings. Terraform destroy was not applied.'
+    bootstrap_disabled='^[[:blank:]]*bootstrap_cluster_creator_admin_permissions[[:blank:]]*=[[:blank:]]*false[[:space:]]*$'
+    bootstrap_verified=false
+    while IFS= read -r line; do
+      if [[ "$line" =~ $bootstrap_disabled ]]; then bootstrap_verified=true; fi
+    done <<< "$cluster_state"
+    unset cluster_state
+    [[ "$bootstrap_verified" == true ]] ||
+      fail 'Cluster creator administration was not verified as disabled. Terraform destroy was not applied.'
+    verify_interrupted_cluster "$vpc_id" ||
+      fail 'Could not establish interrupted-build recovery eligibility. Terraform destroy was not applied.'
+    printf 'Verified an isolated incomplete EKS control plane and two empty AWS recovery inventories. Proceeding with Terraform-only teardown.\n'
+  fi
 fi
 
 if [[ -n "$vpc_id" && "$vpc_id" != None ]]; then
@@ -193,7 +217,7 @@ else
   printf 'The capstone VPC is already absent.\n'
 fi
 
-if [[ "$cluster_exists" == true ]]; then
+if [[ "$kubernetes_cleanup" == true ]]; then
   helm uninstall "$controller_release" --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \
     --namespace "$controller_namespace" --ignore-not-found --wait --timeout 5m
   helm uninstall "$argo_release" --kubeconfig "$temporary_kubeconfig" --kube-context "$kube_context" \

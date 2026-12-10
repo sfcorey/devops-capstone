@@ -1,0 +1,8 @@
+# Copy to deployment.local.conf and replace the example values.
+# Use literal values without quotes. Keep credentials in the AWS profile.
+aws_account_id=000000000000
+aws_profile=your-sso-profile
+aws_region=us-east-1
+state_bucket=your-unique-state-bucket
+gitops_repository=https://github.com/your-owner/your-repository.git
+gitops_revision=main
